@@ -1,22 +1,23 @@
 {
   "id": "/",
-  "name": "Sistem Absensi Guru MI Lantaburo",
+  "name": "Absensi Guru MI Lantaburo",
   "short_name": "Absensi MI",
-  "description": "Sistem absensi, izin, laporan, dan payroll MI Lantaburo.",
+  "description": "Absen, izin, rekap, dan gaji guru MI Lantaburo.",
   "lang": "id-ID",
   "dir": "ltr",
   "start_url": "/login",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#f6f4ef",
-  "theme_color": "#1f4f46",
+  "orientation": "any",
+  "background_color": "#ffffff",
+  "theme_color": "#1b53bd",
   "icons": [
-    {"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png"},
-    {"src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png"},
+    {"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
     {"src": "/icons/icon-512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
   ],
   "shortcuts": [
-    {"name": "Dashboard", "short_name": "Dashboard", "url": "/dashboard", "icons": [{"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png"}]},
-    {"name": "Absensi", "short_name": "Absensi", "url": "/attendance", "icons": [{"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png"}]}
+    {"name": "Halaman utama", "short_name": "Utama", "url": "/dashboard", "icons": [{"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png"}]},
+    {"name": "Izin", "short_name": "Izin", "url": "/leave", "icons": [{"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png"}]}
   ]
 }

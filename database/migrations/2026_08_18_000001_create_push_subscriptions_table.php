@@ -10,7 +10,8 @@ return new class extends Migration
     {
         Schema::create('push_subscriptions', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('user_id')->constrained('users')->cascadeOnDelete();
+            $table->string('subscribable_type');
+            $table->unsignedBigInteger('subscribable_id');
             $table->char('endpoint_hash', 64)->unique();
             $table->text('endpoint');
             $table->text('public_key');
@@ -20,7 +21,7 @@ return new class extends Migration
             $table->timestamp('last_used_at')->nullable();
             $table->timestamps();
 
-            $table->index(['user_id', 'updated_at']);
+            $table->index(['subscribable_type', 'subscribable_id'], 'push_subscriptions_subscribable_morph_idx');
         });
     }
 

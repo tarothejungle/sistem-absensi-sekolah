@@ -1,131 +1,100 @@
 @extends('layouts.app')
+@section('title', 'Gaji '.$period->nama_periode)
 
 @section('content')
-<div class="container-fluid">
-    <div class="ui-page-hero">
-        <div>
-            <h3>Detail Penggajian {{ $period->nama_periode }}</h3>
-            <p>Rincian gaji pokok, potongan ketidakhadiran, tambahan guru infal, dan gaji bersih.</p>
-        </div>
-    </div>
-
-    <div class="ui-page-action-row">
-        <a href="{{ route('payroll.index') }}" class="btn btn-secondary"><i class="bi bi-arrow-left me-1"></i> Kembali</a>
-        <a href="{{ route('payroll.print', $period) }}" class="btn btn-danger" target="_blank"><i class="bi bi-file-earmark-pdf-fill me-1"></i> Cetak Rekap PDF</a>
-        @if($period->status === 'draft')
-            <form class="payroll-finalize-form" method="POST" action="{{ route('payroll.finalize', $period) }}" data-confirm-action="true" data-confirm-type="warning" data-confirm-title="Finalisasi periode payroll?" data-confirm-message="Setelah final, periode tidak dapat digenerate ulang kecuali dibuka kembali oleh super admin." data-confirm-submit="Finalisasi">
-                @csrf
-                <button type="submit" class="btn btn-success"><i class="bi bi-lock-fill me-1"></i> Finalisasi</button>
-            </form>
-        @endif
-    </div>
-
-    <div class="alert alert-info mt-3">
-        Status periode: <strong>{{ ucfirst($period->status) }}</strong>.
-        @if($period->finalized_at)
-            Difinalisasi {{ $period->finalized_at->format('d/m/Y H:i') }} oleh {{ $period->finalizer->name ?? '-' }}.
-        @endif
-    </div>
-
-    @if($period->status === 'final' && auth()->user()->role === 'super_admin')
-        <form method="POST" action="{{ route('payroll.reopen', $period) }}" class="row g-2 align-items-end mb-3">
+@php($rp = fn ($value) => 'Rp '.number_format($value, 0, ',', '.'))
+<x-page-head :title="$period->nama_periode" :back="route('payroll.index')" :sub="$period->finalized_at ? 'Dikunci '.$period->finalized_at->translatedFormat('d M Y H:i').' oleh '.($period->finalizer->name ?? '-').'.' : 'Cek dulu angkanya, lalu kunci kalau sudah benar.'">
+    <x-status :value="$period->status" />
+    <a class="btn" href="{{ route('payroll.print', $period) }}" target="_blank" rel="noopener"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i>Cetak PDF</a>
+    @if ($period->status === 'draft')
+        <form method="POST" action="{{ route('payroll.finalize', $period) }}" data-confirm-title="Kunci gaji {{ $period->nama_periode }}?" data-confirm-message="Setelah dikunci, gajinya tidak bisa dihitung ulang kecuali super admin membuka kuncinya." data-confirm-submit="Kunci gaji">
             @csrf
-            <div class="col-md-9">
-                <label for="payroll-reopen-reason" class="form-label">Alasan membuka kembali</label>
-                <input id="payroll-reopen-reason" type="text" name="reason" class="form-control" minlength="5" maxlength="1000" required>
-            </div>
-            <div class="col-md-3">
-                <button type="submit" class="btn btn-warning w-100"><i class="bi bi-unlock-fill me-1"></i> Buka Kembali</button>
+            <button type="submit" class="btn pri">Kunci gaji</button>
+        </form>
+    @elseif (auth()->user()->role === 'super_admin')
+        <button type="button" class="btn" data-open="reopenDialog">Buka kunci</button>
+    @endif
+</x-page-head>
+
+@if ($items->isEmpty())
+    <x-empty icon="cash-coin" title="Belum ada data gaji"><p>Isi dulu gaji pokok guru, lalu hitung lagi bulan ini.</p></x-empty>
+@else
+    <div class="tw" tabindex="0" role="region" aria-label="Rincian gaji {{ $period->nama_periode }}">
+        <table>
+            <thead>
+                <tr><th scope="col">Guru</th><th scope="col" class="num">Gaji pokok</th><th scope="col" class="num">Potongan</th><th scope="col" class="num">Tambahan pengganti</th><th scope="col" class="num">Dibayarkan</th><th scope="col"><span class="sr">Tindakan</span></th></tr>
+            </thead>
+            <tbody>
+                @foreach ($items as $item)
+                    <tr>
+                        <th scope="row"><x-person :name="$item->teacher->nama_lengkap ?? '-'" :sub="$item->teacher->jabatan ?? null" /></th>
+                        <td class="num">{{ $rp($item->gaji_pokok) }}</td>
+                        <td class="num"><span>{{ $rp($item->potongan_absen) }}<small>{{ $item->jumlah_absen_diganti }}x tidak hadir</small></span></td>
+                        <td class="num"><span>{{ $rp($item->tambahan_infal) }}<small>{{ $item->jumlah_mengganti }}x mengganti</small></span></td>
+                        <td class="num"><strong>{{ $rp($item->gaji_bersih) }}</strong></td>
+                        <td>
+                            <span class="acts">
+                                @if ($item->details->isNotEmpty())
+                                    <button type="button" class="btn sm" data-open="rincian-{{ $item->id }}">Rincian</button>
+                                @endif
+                                <a class="btn sm" href="{{ route('payroll.slip', [$period, $item]) }}" target="_blank" rel="noopener">Slip</a>
+                            </span>
+                        </td>
+                    </tr>
+                @endforeach
+            </tbody>
+        </table>
+    </div>
+    {{ $items->links() }}
+
+    @foreach ($items->filter(fn ($item) => $item->details->isNotEmpty()) as $item)
+        <dialog id="rincian-{{ $item->id }}" aria-labelledby="rincian-{{ $item->id }}-judul">
+            <h1 id="rincian-{{ $item->id }}-judul">Rincian {{ $item->teacher->nama_lengkap ?? '' }}</h1>
+            <ul class="stack">
+                @foreach ($item->details as $detail)
+                    <li>
+                        <strong>{{ $detail->tipe === 'potongan_absen' ? 'Potongan' : 'Tambahan' }} {{ $rp($detail->nominal) }}</strong>
+                        <p class="quiet">{{ $detail->tanggal_event?->translatedFormat('d M Y') ?? '-' }}. {{ $detail->keterangan }}</p>
+                    </li>
+                @endforeach
+            </ul>
+            <div class="acts end"><button type="button" class="btn" data-close autofocus>Tutup</button></div>
+        </dialog>
+    @endforeach
+@endif
+
+@if ($period->audits->isNotEmpty())
+    <section class="section">
+        <h2>Riwayat perubahan</h2>
+        <div class="tw" tabindex="0" role="region" aria-label="Riwayat perubahan gaji">
+            <table>
+                <thead><tr><th scope="col">Waktu</th><th scope="col">Tindakan</th><th scope="col">Oleh</th><th scope="col">Alasan</th></tr></thead>
+                <tbody>
+                    @foreach ($period->audits as $audit)
+                        <tr>
+                            <th scope="row">{{ $audit->created_at->translatedFormat('d M Y H:i') }}</th>
+                            <td>{{ ['generated' => 'Dihitung', 'finalized' => 'Dikunci', 'reopened' => 'Dibuka lagi'][$audit->action] ?? ucfirst($audit->action) }}</td>
+                            <td>{{ $audit->actor->name ?? '-' }}</td>
+                            <td>{{ $audit->reason ?? '-' }}</td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+        </div>
+    </section>
+@endif
+
+@if ($period->status === 'final' && auth()->user()->role === 'super_admin')
+    <dialog id="reopenDialog" aria-labelledby="reopenTitle">
+        <h1 id="reopenTitle">Buka kunci {{ $period->nama_periode }}?</h1>
+        <form method="POST" action="{{ route('payroll.reopen', $period) }}">
+            @csrf
+            <x-field name="reason" label="Alasan" hint="Alasan ini ikut tercatat di riwayat perubahan." minlength="5" maxlength="1000" required autofocus />
+            <div class="acts end">
+                <button type="button" class="btn" data-close>Batal</button>
+                <button type="submit" class="btn pri">Buka kunci</button>
             </div>
         </form>
-    @endif
-
-    <div class="card border-0 shadow-sm">
-        <div class="card-body">
-            <div class="table-responsive-mobile">
-                <table class="table table-bordered table-striped align-middle mb-0">
-                    <thead>
-                        <tr>
-                            <th>Guru</th>
-                            <th>Jabatan</th>
-                            <th>Gaji Pokok</th>
-                            <th>Potongan</th>
-                            <th>Tambahan Infal</th>
-                            <th>Gaji Bersih</th>
-                            <th>Ket.</th>
-                            <th>Aksi</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @forelse($items as $item)
-                            <tr>
-                                <td>
-                                    <div class="fw-bold">{{ $item->teacher->nama_lengkap ?? '-' }}</div>
-                                    <small class="text-muted">{{ $item->teacher->user->username ?? '-' }}</small>
-                                </td>
-                                <td>{{ $item->teacher->jabatan ?? '-' }}</td>
-                                <td>Rp {{ number_format($item->gaji_pokok, 0, ',', '.') }}</td>
-                                <td class="text-danger fw-bold">Rp {{ number_format($item->potongan_absen, 0, ',', '.') }}</td>
-                                <td class="text-success fw-bold">Rp {{ number_format($item->tambahan_infal, 0, ',', '.') }}</td>
-                                <td class="fw-bold">Rp {{ number_format($item->gaji_bersih, 0, ',', '.') }}</td>
-                                <td>
-                                    <small>
-                                        Tidak hadir: {{ $item->jumlah_absen_diganti }}x<br>
-                                        Mengganti: {{ $item->jumlah_mengganti }}x
-                                    </small>
-                                </td>
-                                <td>
-                                    <a href="{{ route('payroll.slip', [$period, $item]) }}" class="btn btn-primary btn-sm" target="_blank">Slip</a>
-                                </td>
-                            </tr>
-                            @if($item->details->count() > 0)
-                                <tr>
-                                    <td colspan="8" class="bg-light">
-                                        <div class="fw-bold mb-2">Rincian transaksi:</div>
-                                        <ul class="mb-0">
-                                            @foreach($item->details as $detail)
-                                                <li>
-                                                    {{ $detail->tanggal_event?->format('d/m/Y') ?? '-' }} -
-                                                    {{ $detail->tipe === 'potongan_absen' ? 'Potongan' : 'Tambahan' }}
-                                                    Rp {{ number_format($detail->nominal, 0, ',', '.') }}:
-                                                    {{ $detail->keterangan }}
-                                                </li>
-                                            @endforeach
-                                        </ul>
-                                    </td>
-                                </tr>
-                            @endif
-                        @empty
-                            <tr><td colspan="8" class="text-center text-muted">Belum ada data penggajian.</td></tr>
-                        @endforelse
-                    </tbody>
-                </table>
-            </div>
-            <div class="table-footer-row">
-                <div class="pagination-wrapper">{{ $items->links() }}</div>
-            </div>
-        </div>
-    </div>
-
-    @if($period->audits->isNotEmpty())
-        <div class="mt-4">
-            <h5 class="fw-bold">Riwayat Audit Payroll</h5>
-            <div class="table-responsive-mobile">
-                <table class="table table-bordered align-middle">
-                    <thead><tr><th>Waktu</th><th>Aksi</th><th>Pengguna</th><th>Alasan</th></tr></thead>
-                    <tbody>
-                        @foreach($period->audits as $audit)
-                            <tr>
-                                <td>{{ $audit->created_at->format('d/m/Y H:i') }}</td>
-                                <td>{{ ucfirst($audit->action) }}</td>
-                                <td>{{ $audit->actor->name ?? '-' }}</td>
-                                <td>{{ $audit->reason ?? '-' }}</td>
-                            </tr>
-                        @endforeach
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    @endif
-</div>
+    </dialog>
+@endif
 @endsection

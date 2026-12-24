@@ -121,7 +121,7 @@ def create_app(settings: Settings | None = None, engine: FaceEngine | None = Non
     )
     async def verify(payload: VerifyRequest) -> VerifyResponse:
         if payload.model_version != app_settings.model_version:
-            raise FaceEngineError("model_mismatch", "Template wajah dibuat oleh model yang tidak kompatibel.")
+            raise FaceEngineError("model_mismatch", "Data wajah Anda dari versi lama. Minta admin sekolah menghapusnya, lalu daftar ulang.")
 
         result = face_engine.verify(payload.image, payload.embedding)
         logger.info("Face verification processed: matched=%s", result.matched)
@@ -157,7 +157,7 @@ def create_app(settings: Settings | None = None, engine: FaceEngine | None = Non
     )
     async def liveness_verify(payload: LivenessVerifyRequest) -> LivenessVerifyResponse:
         if payload.model_version != app_settings.model_version:
-            raise FaceEngineError("model_mismatch", "Template wajah dibuat oleh model yang tidak kompatibel.")
+            raise FaceEngineError("model_mismatch", "Data wajah Anda dari versi lama. Minta admin sekolah menghapusnya, lalu daftar ulang.")
         frames = [(frame.step, frame.image) for frame in payload.frames]
         result = face_engine.verify_liveness(frames, payload.embedding)
         logger.info(

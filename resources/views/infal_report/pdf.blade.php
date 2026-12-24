@@ -1,8 +1,8 @@
 <!DOCTYPE html>
-<html>
+<html lang="id">
 <head>
     <meta charset="utf-8">
-    <title>Rekap Guru Infal</title>
+    <title>Rekap Guru Pengganti</title>
 
     <style>
         body {
@@ -46,7 +46,7 @@
 </head>
 <body>
 
-    <h2>Rekap Guru Infal / Pengganti</h2>
+    <h2>Rekap Guru Pengganti</h2>
 
     <p class="subtitle">
         @if($tanggal_mulai && $tanggal_selesai)
@@ -54,7 +54,7 @@
             s/d
             {{ \Carbon\Carbon::parse($tanggal_selesai)->format('d/m/Y') }}
         @else
-            Semua Periode
+            Semua tanggal
         @endif
     </p>
 
@@ -63,12 +63,12 @@
             <tr>
                 <th>No</th>
                 <th>Tanggal</th>
-                <th>Guru Utama</th>
-                <th>Guru Infal/Pengganti</th>
+                <th>Guru yang Izin</th>
+                <th>Guru Pengganti</th>
                 <th>Jenis</th>
                 <th>Alasan</th>
                 <th>Status Izin</th>
-                <th>Status Infal</th>
+                <th>Status Pengganti</th>
             </tr>
         </thead>
 
@@ -81,15 +81,15 @@
                     </td>
                     <td>{{ $item->guru_utama ?? '-' }}</td>
                     <td>{{ $item->guru_infal ?? '-' }}</td>
-                    <td>{{ ucfirst($item->jenis_pengajuan) }}</td>
+                    <td>{{ ucfirst(str_replace('_', ' ', $item->jenis_pengajuan)) }}</td>
                     <td>{{ $item->alasan }}</td>
                     <td>Disetujui</td>
-                    <td>Disetujui</td>
+                    <td>Bersedia</td>
                 </tr>
             @empty
                 <tr>
                     <td colspan="8" class="text-center">
-                        Belum ada data guru infal/pengganti.
+                        Belum ada guru yang digantikan.
                     </td>
                 </tr>
             @endforelse

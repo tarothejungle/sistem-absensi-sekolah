@@ -87,7 +87,7 @@ class FaceVerificationService
             return $this->healthResult(
                 false,
                 'starting',
-                'Model InsightFace sedang dimuat. Tunggu sebentar lalu periksa kembali.',
+                'Pengenal wajah sedang disiapkan. Tunggu sebentar, lalu coba lagi.',
                 is_string($modelVersion) ? $modelVersion : null,
             );
         }
@@ -96,7 +96,7 @@ class FaceVerificationService
             return $this->healthResult(
                 false,
                 'model_mismatch',
-                'Versi model FastAPI tidak kompatibel dengan template wajah aplikasi.',
+                'Versi pengenal wajah tidak cocok dengan aplikasi. Hubungi admin sekolah.',
                 is_string($modelVersion) ? $modelVersion : null,
             );
         }
@@ -105,7 +105,7 @@ class FaceVerificationService
             return $this->healthResult(
                 false,
                 'quality_unavailable',
-                'Model pemeriksaan kejelasan dan visibilitas wajah belum siap.',
+                'Pengenal wajah belum siap. Tunggu sebentar, lalu coba lagi.',
                 $modelVersion,
                 is_string($livenessMethod) ? $livenessMethod : null,
                 false,
@@ -116,15 +116,26 @@ class FaceVerificationService
         $livenessAvailable = $livenessReady
             && $livenessMethod === config('biometrics.liveness_method');
 
+        if (! $livenessAvailable) {
+            return $this->healthResult(
+                false,
+                'liveness_unavailable',
+                'Pengenal wajah belum siap. Tunggu sebentar, lalu coba lagi.',
+                $modelVersion,
+                is_string($livenessMethod) ? $livenessMethod : null,
+                false,
+                is_string($qualityMethod) ? $qualityMethod : null,
+                true,
+            );
+        }
+
         return $this->healthResult(
             true,
             'ready',
-            $livenessAvailable
-                ? 'FastAPI dan InsightFace siap untuk face match; active liveness enrollment juga siap.'
-                : 'FastAPI dan InsightFace siap untuk face match. Active liveness enrollment belum siap.',
+            'Pengenal wajah siap dipakai.',
             $modelVersion,
-            is_string($livenessMethod) ? $livenessMethod : null,
-            $livenessAvailable,
+            $livenessMethod,
+            true,
             is_string($qualityMethod) ? $qualityMethod : null,
             true,
         );
@@ -138,9 +149,9 @@ class FaceVerificationService
 
         $message = $service['message'];
         if (! $registered) {
-            $message = 'Wajah belum terdaftar. Daftarkan wajah melalui menu profil.';
+            $message = 'Wajah Anda belum terdaftar. Daftarkan dulu di halaman Akun.';
         } elseif (! $compatible) {
-            $message = 'Template wajah tidak kompatibel dan harus didaftarkan ulang.';
+            $message = 'Data wajah Anda dari versi lama dan perlu didaftarkan ulang.';
         }
 
         return [
@@ -154,60 +165,6 @@ class FaceVerificationService
                 'enrolled_at' => $enrollment?->enrolled_at?->toIso8601String(),
             ],
         ];
-    }
-
-    public function enroll(?string $base64Image): array
-    {
-        $this->assertValidImage($base64Image);
-        $response = $this->request('/api/v1/faces/enroll', [
-            'image' => $base64Image,
-        ]);
-        $embedding = $response->json('embedding');
-        $modelVersion = $response->json('model_version');
-
-        if (! $this->isValidEmbedding($embedding) || $modelVersion !== TeacherFaceEnrollment::MODEL_VERSION) {
-            Log::warning('Face service returned an invalid enrollment response.');
-            throw new FaceVerificationException(
-                'invalid_service_response',
-                'Layanan verifikasi wajah memberikan respons tidak valid.'
-            );
-        }
-
-        return [
-            'embedding' => array_map('floatval', array_values($embedding)),
-            'model_version' => $modelVersion,
-        ];
-    }
-
-    public function verify(?string $base64Image, TeacherFaceEnrollment $enrollment): array
-    {
-        $this->assertValidImage($base64Image);
-
-        if ($enrollment->model_version !== TeacherFaceEnrollment::MODEL_VERSION ||
-            ! $this->isValidEmbedding($enrollment->face_descriptor)) {
-            throw new FaceVerificationException(
-                'model_mismatch',
-                'Template wajah lama tidak kompatibel. Hubungi admin untuk mendaftarkan ulang wajah.'
-            );
-        }
-
-        $response = $this->request('/api/v1/faces/verify', [
-            'image' => $base64Image,
-            'embedding' => array_values($enrollment->face_descriptor),
-            'model_version' => $enrollment->model_version,
-        ]);
-        $matched = $response->json('matched');
-        $distance = $response->json('distance');
-
-        if (! is_bool($matched) || ! is_numeric($distance)) {
-            Log::warning('Face service returned an invalid verification response.');
-            throw new FaceVerificationException(
-                'invalid_service_response',
-                'Layanan verifikasi wajah memberikan respons tidak valid.'
-            );
-        }
-
-        return ['matched' => $matched, 'distance' => (float) $distance];
     }
 
     public function enrollLiveness(array $frames, BiometricLivenessChallenge $challenge): array
@@ -225,7 +182,7 @@ class FaceVerificationService
             Log::warning('Face service returned an invalid liveness enrollment response.');
             throw new FaceVerificationException(
                 'invalid_service_response',
-                'Layanan liveness memberikan respons enrollment tidak valid.',
+                'Pengenal wajah sedang bermasalah. Coba lagi sebentar.',
             );
         }
 
@@ -245,7 +202,7 @@ class FaceVerificationService
             || ! $this->isValidEmbedding($enrollment->face_descriptor)) {
             throw new FaceVerificationException(
                 'model_mismatch',
-                'Template wajah lama tidak kompatibel. Hubungi admin untuk mendaftarkan ulang wajah.',
+                'Data wajah Anda dari versi lama. Minta admin sekolah menghapusnya, lalu daftar ulang.',
             );
         }
 
@@ -267,7 +224,7 @@ class FaceVerificationService
             Log::warning('Face service returned an invalid liveness verification response.');
             throw new FaceVerificationException(
                 'invalid_service_response',
-                'Layanan liveness memberikan respons verifikasi tidak valid.',
+                'Pengenal wajah sedang bermasalah. Coba lagi sebentar.',
             );
         }
 
@@ -286,7 +243,7 @@ class FaceVerificationService
         if ($url === '' || $apiKey === '') {
             throw new FaceVerificationException(
                 'service_misconfigured',
-                'Layanan verifikasi wajah belum dikonfigurasi.'
+                'Pengenal wajah belum disiapkan. Hubungi admin sekolah.'
             );
         }
 
@@ -300,7 +257,7 @@ class FaceVerificationService
             Log::warning('Unable to connect to face service.', ['message' => $exception->getMessage()]);
             throw new FaceVerificationException(
                 'service_unavailable',
-                'Layanan verifikasi wajah sedang tidak tersedia. Silakan coba kembali.',
+                'Pengenal wajah sedang tidak bisa dipakai. Coba lagi sebentar.',
                 true,
                 $exception,
             );
@@ -328,7 +285,7 @@ class FaceVerificationService
         if ($response->status() === 429) {
             throw new FaceVerificationException(
                 'rate_limited',
-                'Terlalu banyak permintaan verifikasi wajah. Tunggu sebentar lalu coba kembali.',
+                'Pengenal wajah sedang ramai dipakai. Tunggu sebentar, lalu coba lagi.',
                 true,
             );
         }
@@ -336,14 +293,14 @@ class FaceVerificationService
         if (in_array($response->status(), [401, 403, 404, 410], true)) {
             throw new FaceVerificationException(
                 'service_misconfigured',
-                'Konfigurasi endpoint verifikasi wajah tidak sesuai. Hubungi admin untuk memperbaikinya.',
+                'Pengenal wajah belum tersambung dengan benar. Hubungi admin sekolah.',
                 false,
             );
         }
 
         throw new FaceVerificationException(
             'service_unavailable',
-            'Layanan verifikasi wajah sedang tidak tersedia. Silakan coba kembali.',
+            'Pengenal wajah sedang tidak bisa dipakai. Coba lagi sebentar.',
             true,
         );
     }
@@ -353,7 +310,7 @@ class FaceVerificationService
         if (! $this->isValidImage($base64Image)) {
             throw new FaceVerificationException(
                 'invalid_image',
-                'Foto wajah tidak valid. Pastikan kamera aktif lalu coba lagi.',
+                'Gambar wajahnya tidak terbaca. Pastikan kamera menyala, lalu coba lagi.',
                 true,
             );
         }
@@ -365,7 +322,7 @@ class FaceVerificationService
         if (count($frames) !== $expectedCount || count($challenge->action_sequence ?? []) !== $expectedCount) {
             throw new FaceVerificationException(
                 'liveness_frame_count',
-                'Sequence liveness tidak lengkap. Mulai pemindaian ulang.',
+                'Gerakannya belum lengkap. Ulangi dari awal.',
                 true,
             );
         }
@@ -373,7 +330,7 @@ class FaceVerificationService
         $payloadFrames = [];
         foreach (array_values($frames) as $index => $frame) {
             if (! is_string($frame)) {
-                throw new FaceVerificationException('invalid_image', 'Frame liveness tidak valid.', true);
+                throw new FaceVerificationException('invalid_image', 'Gambar wajahnya tidak terbaca. Ulangi dari awal.', true);
             }
             $this->assertValidImage($frame);
             $payloadFrames[] = [

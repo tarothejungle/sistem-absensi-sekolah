@@ -21,7 +21,7 @@ class PushEndpointValidator
             || ! $this->isAllowedHost($host)
             || ! $this->resolvesOnlyToPublicAddresses($host)) {
             throw ValidationException::withMessages([
-                'endpoint' => 'Endpoint Web Push tidak didukung atau tidak aman.',
+                'endpoint' => 'Browser ini belum didukung untuk notifikasi. Coba pakai Chrome, Edge, atau Firefox.',
             ]);
         }
 

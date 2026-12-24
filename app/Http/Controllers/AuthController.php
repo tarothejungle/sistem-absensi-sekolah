@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\LoginActivity;
+use App\Models\PushSubscription;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Http;
@@ -12,7 +13,9 @@ class AuthController extends Controller
 {
     public function showLogin()
     {
-        return view('auth.login');
+        return response()
+            ->view('auth.login')
+            ->header('Cache-Control', 'no-store, private, max-age=0, must-revalidate');
     }
 
     public function login(Request $request)
@@ -27,9 +30,9 @@ class AuthController extends Controller
         }
 
         $validated = $request->validate($rules, [
-            'username.required' => 'Masukkan username Anda.',
-            'password.required' => 'Masukkan kata sandi Anda.',
-            'cf-turnstile-response.required' => 'Silakan selesaikan verifikasi keamanan terlebih dahulu.',
+            'username.required' => 'Username belum diisi.',
+            'password.required' => 'Kata sandi belum diisi.',
+            'cf-turnstile-response.required' => 'Selesaikan dulu pemeriksaan keamanannya.',
         ]);
 
         if (config('services.turnstile.enabled')) {
@@ -49,9 +52,15 @@ class AuthController extends Controller
         ], $request->boolean('remember'));
 
         if (! $loginSuccess) {
+            if ($request->expectsJson()) {
+                throw ValidationException::withMessages([
+                    'credentials' => 'Username atau kata sandinya salah. Coba cek lagi.',
+                ]);
+            }
+
             return back()
                 ->withErrors([
-                    'credentials' => 'Username atau kata sandi tidak cocok. Periksa kembali lalu coba lagi.',
+                    'credentials' => 'Username atau kata sandinya salah. Coba cek lagi.',
                 ])
                 ->onlyInput('username');
         }
@@ -74,9 +83,36 @@ class AuthController extends Controller
             'user_agent' => $request->userAgent(),
         ]);
 
-        return redirect()
-            ->route('dashboard')
-            ->with('success', 'Login berhasil.');
+        $redirectUrl = $this->intendedUrl($request);
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'ok' => true,
+                'redirect' => $redirectUrl,
+            ]);
+        }
+
+        return redirect($redirectUrl)->with('success', 'Anda sudah masuk.');
+    }
+
+    private function intendedUrl(Request $request): string
+    {
+        $dashboardUrl = route('dashboard');
+        $intendedUrl = $request->session()->pull('url.intended');
+
+        if (! is_string($intendedUrl) || $intendedUrl === '') {
+            return $dashboardUrl;
+        }
+
+        $candidate = parse_url($intendedUrl);
+        $application = parse_url($dashboardUrl);
+        $isRelative = str_starts_with($intendedUrl, '/') && ! str_starts_with($intendedUrl, '//');
+        $isSameOrigin = isset($candidate['host'], $application['host'])
+            && strcasecmp($candidate['host'], $application['host']) === 0
+            && ($candidate['scheme'] ?? null) === ($application['scheme'] ?? null)
+            && (int) ($candidate['port'] ?? 0) === (int) ($application['port'] ?? 0);
+
+        return $isRelative || $isSameOrigin ? $intendedUrl : $dashboardUrl;
     }
 
     private function validateTurnstile(Request $request): void
@@ -101,7 +137,7 @@ class AuthController extends Controller
             report($exception);
 
             throw ValidationException::withMessages([
-                'cf-turnstile-response' => 'Layanan verifikasi keamanan sedang tidak dapat dihubungi. Silakan coba kembali.',
+                'cf-turnstile-response' => 'Pemeriksaan keamanan sedang bermasalah. Coba lagi sebentar.',
             ]);
         }
 
@@ -130,7 +166,7 @@ class AuthController extends Controller
             ]);
 
             throw ValidationException::withMessages([
-                'cf-turnstile-response' => 'Verifikasi keamanan gagal atau telah kedaluwarsa. Silakan coba kembali.',
+                'cf-turnstile-response' => 'Pemeriksaan keamanan belum berhasil. Ulangi sekali lagi.',
             ]);
         }
     }
@@ -143,6 +179,21 @@ class AuthController extends Controller
     public function logout(Request $request)
     {
         $expired = $request->input('reason') === 'idle';
+
+        if (! $expired) {
+            $data = $request->validate([
+                'push_endpoint' => ['nullable', 'string', 'max:4096'],
+            ]);
+            $endpointHash = filled($data['push_endpoint'] ?? null)
+                ? PushSubscription::endpointHash($data['push_endpoint'])
+                : $request->session()->get('push.endpoint_hash');
+
+            if (is_string($endpointHash)) {
+                $request->user()->pushSubscriptions()
+                    ->where('endpoint_hash', $endpointHash)
+                    ->delete();
+            }
+        }
 
         Auth::logout();
 

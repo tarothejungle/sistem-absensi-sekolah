@@ -62,7 +62,7 @@ class SecurityHeaders
             "font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net data:",
             // data:/blob: untuk preview foto wajah dari kamera; host peta untuk
             // tile Leaflet & ikon marker di menu Setting Lokasi Sekolah.
-            "img-src 'self' data: blob: https://unpkg.com https://*.basemaps.cartocdn.com https://*.tile.openstreetmap.org",
+            "img-src 'self' data: blob: https://unpkg.com https://tile.openstreetmap.org",
             "media-src 'self' blob:",
             // Nominatim dipakai fitur "Cari alamat" pada menu Setting Lokasi.
             "connect-src 'self' https://nominatim.openstreetmap.org https://cdn.jsdelivr.net https://unpkg.com https://challenges.cloudflare.com",

@@ -8,6 +8,7 @@ use App\Models\Teacher;
 use App\Models\User;
 use App\Services\BiometricLivenessChallengeService;
 use App\Services\FaceVerificationService;
+use App\Services\UserProfileCompletenessService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -23,7 +24,10 @@ class ProfileController extends Controller
 
         $user->load('teacher.faceEnrollment');
 
-        return view('profile.edit', compact('user'));
+        return view('profile.edit', [
+            'user' => $user,
+            'profileCompleteness' => $user->teacher ? app(UserProfileCompletenessService::class)->check($user) : null,
+        ]);
     }
 
     public function photo(User $user)
@@ -50,6 +54,8 @@ class ProfileController extends Controller
         BiometricLivenessChallengeService $challenges,
     )
     {
+        abort_unless(config('biometrics.verification_enabled'), 404);
+
         $user = $request->user();
 
         abort_unless(in_array($user->role, Teacher::DATA_GURU_ROLES, true) && $user->teacher, 403);
@@ -64,7 +70,7 @@ class ProfileController extends Controller
         if ($currentEnrollment) {
             return $this->faceEnrollmentResponse(
                 false,
-                'Template wajah sudah dikunci. Hubungi super admin untuk mereset data wajah sebelum mendaftar ulang.',
+                'Wajah Anda sudah terdaftar. Kalau mau diganti, minta admin sekolah menghapus yang lama dulu.',
                 'enrollment_locked',
                 422,
             );
@@ -128,7 +134,7 @@ class ProfileController extends Controller
         if (! $saved) {
             return $this->faceEnrollmentResponse(
                 false,
-                'Template wajah sudah dikunci. Hubungi super admin untuk mereset data wajah sebelum mendaftar ulang.',
+                'Wajah Anda sudah terdaftar. Kalau mau diganti, minta admin sekolah menghapus yang lama dulu.',
                 'enrollment_locked',
                 422,
             );
@@ -136,7 +142,7 @@ class ProfileController extends Controller
 
         return $this->faceEnrollmentResponse(
             true,
-            'Wajah berhasil didaftarkan dan dikunci sebagai rujukan verifikasi biometrik.',
+            'Wajah Anda sudah terdaftar. Sekarang Anda bisa absen.',
         );
     }
 
@@ -152,10 +158,10 @@ class ProfileController extends Controller
             'tanggal_lahir' => 'nullable|date',
             'pendidikan_terakhir' => 'nullable|string|max:100',
         ], [
-            'name.required' => 'Nama lengkap wajib diisi.',
-            'profile_photo.image' => 'File yang diunggah harus berupa gambar.',
-            'profile_photo.mimes' => 'Foto harus berformat JPG, JPEG, atau PNG.',
-            'profile_photo.max' => 'Ukuran foto maksimal 2MB.',
+            'name.required' => 'Nama lengkap belum diisi.',
+            'profile_photo.image' => 'Foto profil harus berupa gambar.',
+            'profile_photo.mimes' => 'Foto profil harus JPG atau PNG.',
+            'profile_photo.max' => 'Fotonya terlalu besar. Paling besar 2 MB.',
         ]);
 
         $data = [
@@ -185,7 +191,7 @@ class ProfileController extends Controller
 
         return redirect()
             ->route('profile.edit')
-            ->with('success', 'Profil berhasil diperbarui.');
+            ->with('success', 'Profil sudah disimpan.');
     }
 
     public function deletePhoto()
@@ -199,12 +205,7 @@ class ProfileController extends Controller
             $user->save();
         }
 
-        return back()->with('success', 'Foto profil berhasil dihapus.');
-    }
-
-    public function password()
-    {
-        return view('profile.password');
+        return back()->with('success', 'Foto profil sudah dihapus.');
     }
 
     public function updatePassword(Request $request)
@@ -213,15 +214,15 @@ class ProfileController extends Controller
             'old_password' => 'required',
             'password' => ['required', 'confirmed', \App\Support\PasswordPolicy::rule()],
         ], [
-            'old_password.required' => 'Password lama wajib diisi.',
-            'password.required' => 'Password baru wajib diisi.',
-            'password.confirmed' => 'Konfirmasi password baru tidak sesuai.',
+            'old_password.required' => 'Kata sandi sekarang belum diisi.',
+            'password.required' => 'Kata sandi baru belum diisi.',
+            'password.confirmed' => 'Kedua kata sandi baru tidak sama.',
         ]);
 
         $user = auth()->user();
 
         if (! Hash::check($request->old_password, $user->password)) {
-            return back()->with('error', 'Password lama tidak sesuai.');
+            return back()->with('error', 'Kata sandi sekarang salah.');
         }
 
         auth()->logoutOtherDevices($request->old_password);
@@ -229,10 +230,12 @@ class ProfileController extends Controller
         $user->password = Hash::make($request->password);
         $user->remember_token = null;
         $user->save();
+        // Perangkat ini tetap login; sesi lain gugur karena masih memegang hash lama.
+        $request->session()->put('auth.password_hash', $user->getAuthPassword());
 
         return redirect()
-            ->route('profile.password.form')
-            ->with('success', 'Password berhasil diubah.');
+            ->route('profile.edit')
+            ->with('success', 'Kata sandi sudah diganti.');
     }
 
     private function storePrivateFile(UploadedFile $file, string $folder): string
@@ -251,7 +254,7 @@ class ProfileController extends Controller
         $extension = $allowedExtensions[$guessed] ?? null;
 
         if ($extension === null) {
-            abort(422, 'Format foto tidak didukung.');
+            abort(422, 'Foto profil harus JPG atau PNG.');
         }
 
         $fileName = time().'_'.uniqid('', true).'.'.$extension;

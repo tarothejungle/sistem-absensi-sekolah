@@ -2,10 +2,9 @@
 
 namespace App\Services;
 
-use App\Jobs\SendWebPushNotification;
 use App\Models\AppNotification;
-use App\Models\Attendance;
 use App\Models\User;
+use App\Notifications\WebPushNotification;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Schema;
 
@@ -26,14 +25,14 @@ class AppNotificationService
         ]);
 
         if (config('pwa.push_enabled') && Schema::hasTable('push_subscriptions')) {
-            SendWebPushNotification::dispatch($userId, [
+            User::find($userId)?->notify(new WebPushNotification([
                 'title' => $notification->title,
                 'body' => $notification->message,
                 'type' => $notification->type,
                 'url' => self::pushUrl($notification->url),
                 'icon' => '/icons/icon-192.png',
-                'badge' => '/icons/icon-192.png',
-            ]);
+                'badge' => '/icons/badge-96.png',
+            ]));
         }
     }
 
@@ -80,88 +79,17 @@ class AppNotificationService
             ->values();
     }
 
-    public static function unreadCount(User $user): int
+    /** @param Collection $notifications hasil forUser(), agar pengingat tidak dihitung dua kali */
+    public static function unreadCount(User $user, Collection $notifications): int
     {
-        if (! Schema::hasTable('app_notifications')) {
-            return self::attendanceReminderForUser($user)->count();
-        }
-
         return AppNotification::where('user_id', $user->id)
             ->whereNull('read_at')
-            ->count() + self::attendanceReminderForUser($user)->count();
+            ->count() + $notifications->where('is_dynamic', true)->count();
     }
 
     public static function attendanceReminderForUser(User $user): Collection
     {
-        if (! $user->hasAttendanceAccess()) {
-            return collect();
-        }
-
-        $teacher = $user->teacher;
-
-        if (! $teacher) {
-            return collect();
-        }
-
-        $now = now(config('app.timezone'));
-        $resolver = app(WorkScheduleResolver::class);
-        $windowService = app(AttendanceWindowService::class);
-        $dates = [$now->copy()->startOfDay(), $now->copy()->startOfDay()->subDay(), $now->copy()->startOfDay()->addDay()];
-
-        foreach ($dates as $date) {
-            foreach ($resolver->sessionsForDate($teacher, $date) as $session) {
-                $attendance = Attendance::where('teacher_id', $teacher->id)
-                    ->where('attendance_session_id', $session->id)
-                    ->whereDate('tanggal', $date->toDateString())
-                    ->first();
-
-                $canCheckIn = $windowService->isCheckInOpen($session, $now, $date)
-                    && (! $attendance || ! $attendance->check_in_time);
-
-                if ($canCheckIn) {
-                    return collect([
-                        (object) [
-                            'id' => null,
-                            'session_id' => $session->id,
-                            'reminder_date' => $date->toDateString(),
-                            'reminder_type' => 'check_in',
-                            'title' => 'Waktunya Check-in',
-                            'message' => 'Silakan melakukan check-in untuk '.$session->nama_sesi.'.',
-                            'type' => 'attendance',
-                            'url' => route('attendance.index', [], false),
-                            'read_at' => null,
-                            'created_at' => now(),
-                            'is_dynamic' => true,
-                        ],
-                    ]);
-                }
-
-                $canCheckOut = $attendance
-                    && $attendance->check_in_time
-                    && ! $attendance->check_out_time
-                    && $windowService->isCheckOutOpen($session, $now, $date);
-
-                if ($canCheckOut) {
-                    return collect([
-                        (object) [
-                            'id' => null,
-                            'session_id' => $session->id,
-                            'reminder_date' => $date->toDateString(),
-                            'reminder_type' => 'check_out',
-                            'title' => 'Waktunya Check-out',
-                            'message' => 'Silakan melakukan check-out untuk '.$session->nama_sesi.'.',
-                            'type' => 'attendance',
-                            'url' => route('attendance.index', [], false),
-                            'read_at' => null,
-                            'created_at' => now(),
-                            'is_dynamic' => true,
-                        ],
-                    ]);
-                }
-            }
-        }
-
-        return collect();
+        return app(AttendanceReminderService::class)->candidates($user);
     }
 
     private static function pushUrl(?string $url): string
@@ -188,5 +116,4 @@ class AppNotificationService
 
         return $relative;
     }
-
 }

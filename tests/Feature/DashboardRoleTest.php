@@ -20,7 +20,7 @@ class DashboardRoleTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_staff_dashboards_receive_profile_and_active_session_data(): void
+    public function test_home_page_follows_role(): void
     {
         foreach (Teacher::DATA_GURU_ROLES as $role) {
             [$user, $teacher] = $this->createTeacherUser($role);
@@ -29,12 +29,47 @@ class DashboardRoleTest extends TestCase
             $teacher->attendanceSessions()->attach([$active->id, $inactive->id]);
 
             $response = $this->actingAs($user)->get(route('dashboard'));
-            $response->assertOk()->assertViewHasAll(['profileCompleteness', 'sessionWindows']);
-            $sessions = $response->viewData('teacher')->attendanceSessions;
-            $this->assertSame([$active->id], $sessions->pluck('id')->all(), $role);
-            $this->assertArrayHasKey($active->id, $response->viewData('sessionWindows'));
-            $this->assertArrayNotHasKey($inactive->id, $response->viewData('sessionWindows'));
-            $response->assertSee('Batas hadir tepat waktu');
+
+            if ($role === 'kepala_sekolah') {
+                $response->assertOk()->assertViewIs('dashboard.index');
+
+                continue;
+            }
+
+            $response->assertRedirect(route('attendance.index'));
+        }
+    }
+
+    public function test_staff_without_teacher_data_land_on_account_without_redirect_loop(): void
+    {
+        $user = $this->createUser('guru');
+
+        $this->actingAs($user)->get(route('dashboard'))->assertRedirect(route('profile.edit'));
+        $this->actingAs($user)->get(route('attendance.index'))->assertRedirect(route('profile.edit'));
+        $this->actingAs($user)->get(route('leave.index'))->assertRedirect(route('profile.edit'));
+        $this->actingAs($user)->get(route('profile.edit'))->assertOk()->assertSee('Kata sandi baru');
+    }
+
+    public function test_menu_only_lists_pages_the_role_can_open(): void
+    {
+        $expected = [
+            'super_admin' => ['Hari Ini', 'Izin', 'Rekap', 'Gaji', 'Guru', 'Pengaturan'],
+            'kepala_sekolah' => ['Hari Ini', 'Absen', 'Izin', 'Rekap'],
+            'bendahara' => ['Absen', 'Izin Saya', 'Rekap', 'Gaji'],
+            'tenaga_kependidikan' => ['Absen', 'Izin Saya'],
+            'guru' => ['Absen', 'Izin Saya'],
+        ];
+
+        foreach ($expected as $role => $labels) {
+            [$user] = $this->createTeacherUser($role);
+            $html = $this->actingAs($user)->get(route('profile.edit'))->assertOk()->getContent();
+            preg_match('/<nav class="nav".*?<\/nav>/s', $html, $nav);
+            preg_match_all('/href="([^"]+)".*?<span>([^<]+)<\/span>/s', $nav[0], $links);
+
+            $this->assertSame($labels, $links[2], $role);
+            foreach ($links[1] as $url) {
+                $this->actingAs($user)->get($url)->assertOk();
+            }
         }
     }
 

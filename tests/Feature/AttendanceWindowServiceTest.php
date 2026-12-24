@@ -193,7 +193,7 @@ class AttendanceWindowServiceTest extends TestCase
         $message = $this->service->checkInStatusMessage($session, '08:00:00');
 
         $this->assertStringContainsString('07:30', $message);
-        $this->assertStringContainsString('berakhir', $message);
+        $this->assertStringContainsString('ditutup', $message);
     }
 
     public function test_check_out_status_message_before_opening(): void
@@ -213,7 +213,7 @@ class AttendanceWindowServiceTest extends TestCase
         $message = $this->service->checkOutStatusMessage($session, '12:30:00');
 
         $this->assertStringContainsString('13:00', $message);
-        $this->assertStringContainsString('tersedia', $message);
+        $this->assertStringContainsString('dibuka sampai', $message);
     }
 
     public function test_check_out_status_message_after_closing(): void
@@ -223,7 +223,7 @@ class AttendanceWindowServiceTest extends TestCase
         $message = $this->service->checkOutStatusMessage($session, '14:00:00');
 
         $this->assertStringContainsString('13:00', $message);
-        $this->assertStringContainsString('berakhir', $message);
+        $this->assertStringContainsString('ditutup', $message);
     }
 
     public function test_check_in_at_exact_tolerance_boundary_one_second_before(): void

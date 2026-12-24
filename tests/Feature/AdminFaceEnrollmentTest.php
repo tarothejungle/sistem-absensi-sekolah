@@ -64,9 +64,9 @@ class AdminFaceEnrollmentTest extends TestCase
         $this->actingAs($admin)
             ->get(route('admin.teachers.edit', $teacher))
             ->assertOk()
-            ->assertSee('Data Wajah Absensi')
-            ->assertSee('sudah terdaftar dan dikunci')
-            ->assertSee('Reset Data Wajah');
+            ->assertSee('Wajah untuk absen')
+            ->assertSee('Wajah sudah terdaftar sejak')
+            ->assertSee('Hapus data wajah');
     }
 
     private function createTeacherUser(string $role, string $name): array

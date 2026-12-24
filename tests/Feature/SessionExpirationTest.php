@@ -41,11 +41,36 @@ class SessionExpirationTest extends TestCase
         $response
             ->assertUnauthorized()
             ->assertJson([
-                'message' => 'Sesi Anda telah berakhir karena tidak ada aktivitas.',
+                'message' => 'Anda keluar otomatis karena aplikasi lama tidak dipakai. Silakan masuk lagi.',
                 'redirect' => route('login', ['expired' => 1]),
             ]);
 
         $this->assertGuest();
+    }
+
+    public function test_expired_session_returns_to_notification_target_after_login(): void
+    {
+        config([
+            'services.turnstile.enabled' => false,
+            'session.idle_timeout' => 10,
+        ]);
+        $user = $this->createUser();
+        $target = route('attendance.index');
+
+        $this->actingAs($user)
+            ->withSession(['auth.last_activity_at' => time() - 601])
+            ->get($target)
+            ->assertRedirect(route('login', ['expired' => 1]));
+
+        $this->assertGuest();
+        $this->assertSame($target, session('url.intended'));
+
+        $this->post(route('login.process'), [
+            'username' => $user->username,
+            'password' => 'kata-sandi-aman',
+        ])->assertRedirect($target);
+
+        $this->assertAuthenticatedAs($user);
     }
 
     public function test_custom_419_page_has_login_recovery_and_auto_redirect(): void
@@ -59,8 +84,8 @@ class SessionExpirationTest extends TestCase
 
         $response
             ->assertStatus(419)
-            ->assertSee('Sesi Anda telah berakhir')
-            ->assertSee('Kembali ke Halaman Login')
+            ->assertSee('Anda keluar otomatis')
+            ->assertSee('Masuk lagi')
             ->assertSee('redirectCountdown')
             ->assertSee(route('login', ['expired' => 1]), false);
 
@@ -76,7 +101,7 @@ class SessionExpirationTest extends TestCase
     {
         $this->get(route('login', ['expired' => 1]))
             ->assertOk()
-            ->assertSee('Sesi Anda telah berakhir karena tidak ada aktivitas. Silakan login kembali.');
+            ->assertSee('Anda keluar otomatis karena aplikasi lama tidak dipakai. Silakan masuk lagi.');
     }
 
     public function test_password_change_invalidates_a_session_holding_the_old_hash(): void
@@ -93,7 +118,7 @@ class SessionExpirationTest extends TestCase
             ])
             ->postJson(route('session.heartbeat'))
             ->assertUnauthorized()
-            ->assertJsonPath('message', 'Sesi Anda telah berakhir karena password berubah. Silakan login kembali.');
+            ->assertJsonPath('message', 'Kata sandi akun ini baru saja diganti. Silakan masuk lagi.');
 
         $this->assertGuest();
     }

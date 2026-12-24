@@ -10,12 +10,12 @@ class UserProfileCompletenessService
     private const REQUIRED_FIELDS = [
         'nama_lengkap' => ['label' => 'Nama Lengkap', 'editable_by_user' => true],
         'profile_photo' => ['label' => 'Foto Profil', 'editable_by_user' => true],
-        'instansi_mengajar' => ['label' => 'Instansi Mengajar', 'editable_by_user' => true],
+        'instansi_mengajar' => ['label' => 'Tempat Mengajar', 'editable_by_user' => true],
         'tempat_lahir' => ['label' => 'Tempat Lahir', 'editable_by_user' => true],
         'tanggal_lahir' => ['label' => 'Tanggal Lahir', 'editable_by_user' => true],
         'pendidikan_terakhir' => ['label' => 'Pendidikan Terakhir', 'editable_by_user' => true],
         'jenis_kelamin' => ['label' => 'Jenis Kelamin', 'editable_by_user' => false],
-        'no_hp' => ['label' => 'No HP', 'editable_by_user' => false],
+        'no_hp' => ['label' => 'Nomor HP', 'editable_by_user' => false],
         'email' => ['label' => 'Email', 'editable_by_user' => false],
         'jabatan' => ['label' => 'Jabatan', 'editable_by_user' => false],
     ];
@@ -55,16 +55,6 @@ class UserProfileCompletenessService
             'total_count' => $totalFields,
             'percentage' => $totalFields > 0 ? (int) round(($filledFields / $totalFields) * 100) : 0,
         ];
-    }
-
-    public function isComplete(User $user): bool
-    {
-        return $this->check($user)['is_complete'];
-    }
-
-    public function missingFields(User $user): array
-    {
-        return $this->check($user)['missing'];
     }
 
     private function isFieldEmpty(User $user, ?Teacher $teacher, string $field): bool

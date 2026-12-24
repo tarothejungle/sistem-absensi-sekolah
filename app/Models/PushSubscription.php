@@ -2,13 +2,14 @@
 
 namespace App\Models;
 
-use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Minishlink\WebPush\ContentEncoding;
+use NotificationChannels\WebPush\PushSubscription as BasePushSubscription;
 
-class PushSubscription extends Model
+class PushSubscription extends BasePushSubscription
 {
     protected $fillable = [
-        'user_id',
+        'subscribable_type',
+        'subscribable_id',
         'endpoint_hash',
         'endpoint',
         'public_key',
@@ -22,16 +23,26 @@ class PushSubscription extends Model
         'endpoint' => 'encrypted',
         'public_key' => 'encrypted',
         'auth_token' => 'encrypted',
+        'content_encoding' => ContentEncoding::class,
         'last_used_at' => 'datetime',
     ];
 
-    public function user(): BelongsTo
+    protected static function booted(): void
     {
-        return $this->belongsTo(User::class);
+        static::saving(function (self $subscription): void {
+            if ($subscription->isDirty('endpoint')) {
+                $subscription->endpoint_hash = self::endpointHash((string) $subscription->endpoint);
+            }
+        });
     }
 
     public static function endpointHash(string $endpoint): string
     {
         return hash('sha256', trim($endpoint));
+    }
+
+    public static function findByEndpoint(string $endpoint): ?static
+    {
+        return static::query()->firstWhere('endpoint_hash', static::endpointHash($endpoint));
     }
 }

@@ -16,7 +16,7 @@ trait InteractsWithLiveness
         string $purpose,
         ?int $attendanceSessionId = null,
     ): array {
-        if ($purpose !== BiometricLivenessChallenge::PURPOSE_ENROLLMENT && ! config('biometrics.liveness_required')) {
+        if ($purpose !== BiometricLivenessChallenge::PURPOSE_ENROLLMENT && ! config('biometrics.verification_enabled')) {
             return ['face_image' => $this->validFaceImage()];
         }
 
@@ -68,20 +68,6 @@ trait InteractsWithLiveness
     }
 
     protected function fakeFaceVerification(bool $matched = true, float $distance = 0.2): void
-    {
-        $this->configureFaceService();
-        Http::fake([
-            '*/api/v1/faces/verify' => Http::response([
-                'matched' => $matched,
-                'distance' => $distance,
-                'threshold' => 0.45,
-                'faces_detected' => 1,
-                'model_version' => TeacherFaceEnrollment::MODEL_VERSION,
-            ]),
-        ]);
-    }
-
-    protected function fakeLivenessVerification(bool $matched = true, float $distance = 0.2): void
     {
         $this->configureFaceService();
         Http::fake([

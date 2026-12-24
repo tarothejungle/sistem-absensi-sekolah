@@ -21,11 +21,9 @@ class OvernightAttendanceWindowTest extends TestCase
         $this->assertSame('2026-08-16 05:00', $window['check_out_mulai']->format('Y-m-d H:i'));
         $this->assertSame('2026-08-16 07:00', $window['check_out_selesai']->format('Y-m-d H:i'));
 
-        $attendanceDate = $service->attendanceDateForWindow(
-            $session,
-            'check_out',
-            Carbon::parse('2026-08-16 05:30:00', config('app.timezone')),
-        );
+        $at = Carbon::parse('2026-08-16 05:30:00', config('app.timezone'));
+        $attendanceDate = collect($service->candidateAttendanceDates($session, $at))
+            ->first(fn (Carbon $date) => $service->isCheckOutOpen($session, $at, $date));
 
         $this->assertSame('2026-08-15', $attendanceDate?->toDateString());
     }
@@ -44,7 +42,8 @@ class OvernightAttendanceWindowTest extends TestCase
         ]);
 
         $at = Carbon::parse('2026-08-15 23:45:00', config('app.timezone'));
-        $attendanceDate = $service->attendanceDateForWindow($session, 'check_in', $at);
+        $attendanceDate = collect($service->candidateAttendanceDates($session, $at))
+            ->first(fn (Carbon $date) => $service->isCheckInOpen($session, $at, $date));
 
         $this->assertSame('2026-08-16', $attendanceDate?->toDateString());
         $this->assertTrue($service->isCheckInOpen($session, $at, $attendanceDate));

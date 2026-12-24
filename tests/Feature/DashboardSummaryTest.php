@@ -31,7 +31,7 @@ class DashboardSummaryTest extends TestCase
 
         $baseline->assertOk();
 
-        $baselineTotal = (int) $baseline->viewData('totalGuru');
+        $baselineTotal = (int) $baseline->viewData('wajibAbsen');
         $baselinePresent = (int) $baseline->viewData('hadirHariIni');
         $baselineLate = (int) $baseline->viewData('terlambatHariIni');
         $baselineIncomplete = (int) $baseline->viewData('tidakLengkapHariIni');
@@ -73,9 +73,9 @@ class DashboardSummaryTest extends TestCase
         $response = $this->actingAs($admin)->get(route('dashboard'));
 
         $response->assertOk();
-        $response->assertSee('Tidak Lengkap');
+        $response->assertSee('Tidak absen pulang');
 
-        $this->assertSame($baselineTotal + 3, (int) $response->viewData('totalGuru'));
+        $this->assertSame($baselineTotal + 3, (int) $response->viewData('wajibAbsen'));
         $this->assertSame($baselinePresent + 1, (int) $response->viewData('hadirHariIni'));
         $this->assertSame($baselineLate + 1, (int) $response->viewData('terlambatHariIni'));
         $this->assertSame($baselineIncomplete + 1, (int) $response->viewData('tidakLengkapHariIni'));

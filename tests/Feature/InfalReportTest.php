@@ -101,7 +101,7 @@ class InfalReportTest extends TestCase
         $response->assertForbidden();
     }
 
-    public function test_index_shows_filter_reset_and_export_actions_in_order(): void
+    public function test_index_shows_export_actions(): void
     {
         $reportUser = $this->createUser('bendahara');
 
@@ -109,14 +109,7 @@ class InfalReportTest extends TestCase
             ->get(route('infal.report.index'))
             ->assertOk();
 
-        $response->assertSeeInOrder([
-            'Filter',
-            'Reset',
-            'Export',
-            'Cetak PDF',
-            'Export Excel',
-        ]);
-        $response->assertSee('app-export-dropdown', false);
+        $response->assertSee('Cetak PDF')->assertSee('Unduh Excel');
     }
 
     public function test_infal_report_export_headings_match_mapped_columns(): void
@@ -137,7 +130,7 @@ class InfalReportTest extends TestCase
         $this->assertCount(1, $items);
         $this->assertCount(count($export->headings()), $row);
         $this->assertSame(1, $row[0]);
-        $this->assertSame('15/08/2099 - 15/08/2099', $row[1]);
+        $this->assertSame('15/08/2099', $row[1]);
         $this->assertSame($mainTeacher->nama_lengkap, $row[2]);
         $this->assertSame($infalTeacher->nama_lengkap, $row[3]);
         $this->assertSame('Izin', $row[4]);

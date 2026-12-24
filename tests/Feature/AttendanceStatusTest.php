@@ -90,7 +90,7 @@ class AttendanceStatusTest extends TestCase
         ]);
     }
 
-    public function test_check_in_requires_a_face_image(): void
+    public function test_check_in_requires_liveness_frames(): void
     {
         Carbon::setTestNow(Carbon::parse('2026-06-30 07:00:00', 'Asia/Jakarta'));
 
@@ -107,7 +107,7 @@ class AttendanceStatusTest extends TestCase
                 'longitude' => 106.81666600,
                 'accuracy' => 15,
             ])
-            ->assertSessionHasErrors('face_image');
+            ->assertSessionHasErrors(['liveness_challenge_id', 'liveness_frames']);
 
         Http::assertNothingSent();
         $this->assertDatabaseMissing('attendances', [
@@ -174,7 +174,7 @@ class AttendanceStatusTest extends TestCase
         $this->actingAs($inactiveUser)
             ->post(route('attendance.checkin'))
             ->assertRedirect(route('login'))
-            ->assertSessionHas('error', 'Akun Anda sudah tidak aktif.');
+            ->assertSessionHas('error', 'Akun Anda sudah dinonaktifkan. Hubungi admin sekolah.');
 
         $this->assertGuest();
         $this->assertDatabaseMissing('attendances', ['teacher_id' => $teacher->id]);
@@ -207,7 +207,7 @@ class AttendanceStatusTest extends TestCase
                 'accuracy' => 15,
                 ...$this->livenessPayload($user, $teacher, BiometricLivenessChallenge::PURPOSE_CHECK_IN, $session->id),
             ])
-            ->assertSessionHas('error', 'Anda sudah check-in untuk '.$session->nama_sesi.'.');
+            ->assertSessionHas('error', 'Anda sudah absen masuk '.$session->nama_sesi.'.');
 
         Http::assertNothingSent();
         $this->assertSame(1, Attendance::where('teacher_id', $teacher->id)->count());
@@ -246,68 +246,112 @@ class AttendanceStatusTest extends TestCase
         $this->assertNotNull($attendance);
         $this->assertNotNull($attendance->check_in_time);
         $this->assertSame('hadir', $attendance->status_kehadiran);
-        $this->assertSame('face_match_fastapi', $attendance->verification_method);
+        $this->assertSame('face_liveness_fastapi', $attendance->verification_method);
         $this->assertEquals(0.2345, $attendance->check_in_face_match_score);
-        $this->assertNull($attendance->check_in_liveness_challenge_id);
-        $this->assertDatabaseMissing('biometric_liveness_challenges', [
+        $this->assertDatabaseHas('biometric_liveness_challenges', [
+            'id' => $attendance->check_in_liveness_challenge_id,
             'teacher_id' => $teacher->id,
-            'purpose' => BiometricLivenessChallenge::PURPOSE_CHECK_IN,
+            'status' => BiometricLivenessChallenge::STATUS_PASSED,
         ]);
-        Http::assertSent(fn ($request) => $request->url() === config('services.face.url').'/api/v1/faces/verify'
+        Http::assertSent(fn ($request) => $request->url() === config('services.face.url').'/api/v1/faces/liveness/verify'
             && $request->hasHeader('X-API-Key')
             && count($request['embedding']) === TeacherFaceEnrollment::EMBEDDING_DIMENSIONS
-            && is_string($request['image']));
+            && count($request['frames']) === 4);
     }
 
-    public function test_required_liveness_check_in_consumes_bound_challenge(): void
+    public function test_basic_mode_checks_in_and_out_with_photo_and_location_only(): void
     {
-        Carbon::setTestNow(Carbon::parse('2026-06-30 07:00:00', 'Asia/Jakarta'));
-        config()->set('biometrics.liveness_required', true);
+        config()->set('biometrics.verification_enabled', false);
         Storage::fake('local');
-        $this->fakeLivenessVerification(true, 0.2123);
-
+        Http::fake();
         [$teacher, $user] = $this->createTeacherUser();
+        $teacher->faceEnrollment()->delete();
         $session = $this->createSession();
         $teacher->attendanceSessions()->attach($session->id);
         $this->activateOnlyTestLocation();
-        $liveness = $this->livenessPayload(
-            $user,
-            $teacher,
-            BiometricLivenessChallenge::PURPOSE_CHECK_IN,
-            $session->id,
-        );
-
-        $this->actingAs($user)->post(route('attendance.checkin'), [
+        $payload = [
             'attendance_session_id' => $session->id,
             'latitude' => -6.20000000,
             'longitude' => 106.81666600,
             'accuracy' => 15,
-            ...$liveness,
-        ])->assertSessionHas('success');
+            'face_image' => $this->validFaceImage(),
+        ];
+        $this->actingAs($user);
+
+        Carbon::setTestNow(Carbon::parse('2026-06-30 07:00:00', 'Asia/Jakarta'));
+        $this->postJson(route('attendance.checkin'), ['face_image' => null] + $payload)->assertJsonValidationErrors('face_image');
+        $this->postJson(route('attendance.checkin'), ['face_image' => 'bukan gambar'] + $payload)->assertJsonPath('code', 'invalid_image');
+        $this->postJson(route('attendance.checkin'), ['latitude' => -6.3] + $payload)->assertUnprocessable();
+        $this->assertDatabaseMissing('attendances', ['teacher_id' => $teacher->id]);
+        $this->postJson(route('attendance.checkin'), $payload)->assertOk()->assertJsonMissingPath('biometric');
+
+        Carbon::setTestNow(Carbon::parse('2026-06-30 12:30:00', 'Asia/Jakarta'));
+        $this->postJson(route('attendance.checkout'), $payload)->assertOk();
 
         $attendance = Attendance::where('teacher_id', $teacher->id)->firstOrFail();
-        $this->assertSame('face_liveness_fastapi', $attendance->verification_method);
-        $this->assertSame($liveness['liveness_challenge_id'], $attendance->check_in_liveness_challenge_id);
-        $this->assertDatabaseHas('biometric_liveness_challenges', [
-            'id' => $liveness['liveness_challenge_id'],
-            'status' => BiometricLivenessChallenge::STATUS_PASSED,
-        ]);
+        $this->assertSame('face', $attendance->verification_method);
+        $this->assertNull($attendance->check_in_face_match_score);
+        Storage::disk('local')->assertExists([$attendance->check_in_face_photo, $attendance->check_out_face_photo]);
+        Http::assertNothingSent();
     }
 
-    public function test_required_liveness_rejects_missing_challenge(): void
+    public function test_pages_and_endpoints_follow_the_selected_mode(): void
     {
-        config()->set('biometrics.liveness_required', true);
+        Carbon::setTestNow(Carbon::parse('2026-06-30 07:00:00', 'Asia/Jakarta'));
         [$teacher, $user] = $this->createTeacherUser();
         $session = $this->createSession();
         $teacher->attendanceSessions()->attach($session->id);
+        $this->actingAs($user);
 
-        $this->actingAs($user)->postJson(route('attendance.checkin'), [
+        $this->get(route('attendance.index'))->assertSee('js/liveness.js')->assertSee('biometric-readiness');
+        $this->get(route('profile.edit'))->assertSee('id="wajah"', false);
+
+        config()->set('biometrics.verification_enabled', false);
+        $teacher->faceEnrollment()->delete();
+
+        $this->get(route('attendance.index'))
+            ->assertSee('class="attendance-video"', false)
+            ->assertDontSee('js/liveness.js')
+            ->assertDontSee('biometric-readiness')
+            ->assertDontSee('Daftarkan wajah');
+        $this->get(route('profile.edit'))->assertDontSee('id="wajah"', false);
+        $this->getJson(route('biometric.status'))->assertNotFound();
+        $this->postJson(route('biometric.liveness.challenges.store'), ['purpose' => 'enrollment'])->assertNotFound();
+        $this->postJson(route('profile.face-enrollment.store'))->assertNotFound();
+    }
+
+    public function test_full_mode_rejects_photo_only_and_reused_or_foreign_challenges(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-06-30 07:00:00', 'Asia/Jakarta'));
+        Storage::fake('local');
+        $this->fakeFaceVerification(false, 0.9);
+        [$teacher, $user] = $this->createTeacherUser();
+        [$otherTeacher, $otherUser] = $this->createTeacherUser();
+        $session = $this->createSession();
+        $teacher->attendanceSessions()->attach($session->id);
+        $this->activateOnlyTestLocation();
+        $base = [
             'attendance_session_id' => $session->id,
             'latitude' => -6.20000000,
             'longitude' => 106.81666600,
             'accuracy' => 15,
-        ])->assertUnprocessable()
+        ];
+        $this->actingAs($user);
+
+        $this->postJson(route('attendance.checkin'), $base + ['face_image' => $this->validFaceImage()])
             ->assertJsonValidationErrors(['liveness_challenge_id', 'liveness_frames']);
+
+        $foreign = $this->livenessPayload($otherUser, $otherTeacher, BiometricLivenessChallenge::PURPOSE_CHECK_IN, $session->id);
+        $this->postJson(route('attendance.checkin'), $base + $foreign)->assertJsonPath('code', 'liveness_wrong_context');
+
+        $checkOut = $this->livenessPayload($user, $teacher, BiometricLivenessChallenge::PURPOSE_CHECK_OUT, $session->id);
+        $this->postJson(route('attendance.checkin'), $base + $checkOut)->assertJsonPath('code', 'liveness_wrong_context');
+
+        $own = $this->livenessPayload($user, $teacher, BiometricLivenessChallenge::PURPOSE_CHECK_IN, $session->id);
+        $this->postJson(route('attendance.checkin'), $base + $own)->assertJsonPath('code', 'face_mismatch');
+        $this->postJson(route('attendance.checkin'), $base + $own)->assertJsonPath('code', 'liveness_challenge_used');
+
+        $this->assertDatabaseMissing('attendances', ['teacher_id' => $teacher->id]);
     }
 
     public function test_check_out_success_after_check_in(): void
@@ -349,9 +393,10 @@ class AttendanceStatusTest extends TestCase
 
         $this->assertNotNull($attendance->check_out_time);
         $this->assertEquals(0.1987, $attendance->check_out_face_match_score);
-        $this->assertNull($attendance->check_out_liveness_challenge_id);
-        $this->assertDatabaseMissing('biometric_liveness_challenges', [
+        $this->assertNotNull($attendance->check_out_liveness_challenge_id);
+        $this->assertDatabaseHas('biometric_liveness_challenges', [
             'teacher_id' => $teacher->id,
+            'status' => BiometricLivenessChallenge::STATUS_PASSED,
             'purpose' => BiometricLivenessChallenge::PURPOSE_CHECK_OUT,
         ]);
     }
@@ -373,7 +418,7 @@ class AttendanceStatusTest extends TestCase
                 'accuracy' => 15,
                 ...$this->livenessPayload($user, $teacher, BiometricLivenessChallenge::PURPOSE_CHECK_IN, $session->id),
             ])
-            ->assertSessionHas('error', 'Wajah belum didaftarkan. Hubungi admin untuk pendaftaran wajah.');
+            ->assertSessionHas('error', 'Wajah Anda belum terdaftar. Daftarkan dulu di halaman Akun.');
     }
 
     public function test_check_in_rejects_face_mismatch(): void
@@ -395,7 +440,7 @@ class AttendanceStatusTest extends TestCase
                 'accuracy' => 15,
                 ...$this->livenessPayload($user, $teacher, BiometricLivenessChallenge::PURPOSE_CHECK_IN, $session->id),
             ])
-            ->assertSessionHas('error', 'Wajah tidak cocok dengan data terdaftar. Pastikan wajah menghadap kamera lalu coba lagi.');
+            ->assertSessionHas('error', 'Wajahnya belum cocok dengan yang terdaftar. Lihat lurus ke kamera, lalu coba lagi.');
 
         $this->assertDatabaseMissing('attendances', [
             'teacher_id' => $teacher->id,
@@ -414,9 +459,8 @@ class AttendanceStatusTest extends TestCase
         Http::fake(['*' => Http::response([
             'matched' => false,
             'distance' => 0.81,
-            'threshold' => 0.45,
-            'faces_detected' => 1,
-            'model_version' => TeacherFaceEnrollment::MODEL_VERSION,
+            'audit_frame_index' => 3,
+            'liveness' => ['passed' => true],
         ])]);
 
         [$teacher, $user] = $this->createTeacherUser();
@@ -448,7 +492,7 @@ class AttendanceStatusTest extends TestCase
             'services.face.api_key' => 'test-secret',
         ]);
         Http::fake([
-            '*/api/v1/faces/verify' => Http::response([
+            '*/api/v1/faces/liveness/verify' => Http::response([
                 'detail' => [
                     'code' => 'face_occluded',
                     'message' => 'Mata, hidung, dan mulut harus terlihat jelas tanpa tertutup benda.',
@@ -511,7 +555,7 @@ class AttendanceStatusTest extends TestCase
                 'accuracy' => 15,
                 ...$this->livenessPayload($user, $teacher, BiometricLivenessChallenge::PURPOSE_CHECK_IN, $session->id),
             ])
-            ->assertSessionHas('error', 'Layanan verifikasi wajah sedang tidak tersedia. Silakan coba kembali.');
+            ->assertSessionHas('error', 'Pengenal wajah sedang tidak bisa dipakai. Coba lagi sebentar.');
 
         $this->assertDatabaseMissing('attendances', [
             'teacher_id' => $teacher->id,
@@ -544,7 +588,7 @@ class AttendanceStatusTest extends TestCase
                 'accuracy' => 15,
                 ...$this->livenessPayload($user, $teacher, BiometricLivenessChallenge::PURPOSE_CHECK_IN, $session->id),
             ])
-            ->assertSessionHas('error', 'Konfigurasi endpoint verifikasi wajah tidak sesuai. Hubungi admin untuk memperbaikinya.');
+            ->assertSessionHas('error', 'Pengenal wajah belum tersambung dengan benar. Hubungi admin sekolah.');
 
         $this->assertDatabaseMissing('attendances', [
             'teacher_id' => $teacher->id,
@@ -662,8 +706,8 @@ class AttendanceStatusTest extends TestCase
         $this->actingAs($user)
             ->get(route('attendance.index'))
             ->assertOk()
-            ->assertSee('Face match FastAPI')
-            ->assertSee('Liveness + biometrik');
+            ->assertSee('dicek dengan wajah')
+            ->assertSee('dicek dengan wajah dan gerakan');
     }
 
     public function test_sync_marks_each_missed_required_session_as_alfa(): void

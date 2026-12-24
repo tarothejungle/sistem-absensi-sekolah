@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Models\IntegrationApiAuditLog;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Tests\TestCase;
 

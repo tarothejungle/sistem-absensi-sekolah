@@ -9,6 +9,9 @@ use App\Models\User;
 use App\Services\TeacherLifecycleService;
 use App\Support\PasswordPolicy;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Endroid\QrCode\ErrorCorrectionLevel;
+use Endroid\QrCode\QrCode;
+use Endroid\QrCode\Writer\PngWriter;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -88,7 +91,7 @@ class AdminController extends Controller
 
         return redirect()
             ->route('admin.work-schedules.index', ['teacher_id' => $teacher->id])
-            ->with('success', 'Data guru berhasil ditambahkan. Atur jadwal kerja agar akun dapat melakukan absensi.');
+            ->with('success', 'Guru sudah ditambahkan. Atur jadwal kerjanya supaya bisa mulai absen.');
     }
 
     public function editTeacher(Teacher $teacher)
@@ -143,7 +146,7 @@ class AdminController extends Controller
 
         return redirect()
             ->route('admin.teachers', $request->only(['page', 'keyword']))
-            ->with('success', 'Data guru berhasil diperbarui.');
+            ->with('success', 'Data guru sudah disimpan.');
     }
 
     public function deleteFaceEnrollment(Request $request, Teacher $teacher)
@@ -154,7 +157,7 @@ class AdminController extends Controller
 
         return redirect()
             ->route('admin.teachers.edit', array_merge(['teacher' => $teacher], $request->only(['page', 'keyword'])))
-            ->with('success', 'Data wajah '.$teacher->nama_lengkap.' berhasil dihapus.');
+            ->with('success', 'Data wajah '.$teacher->nama_lengkap.' sudah dihapus. Sekarang bisa daftar ulang.');
     }
 
     public function bulkDeleteTeachers(Request $request, TeacherLifecycleService $lifecycle)
@@ -170,7 +173,7 @@ class AdminController extends Controller
             ->get();
 
         if ($teachers->count() !== count($data['teacher_ids'])) {
-            return back()->with('error', 'Hanya akun guru/PTK yang dapat diarsipkan.');
+            return back()->with('error', 'Ada akun yang bukan guru atau staf, jadi tidak ada yang dihapus.');
         }
 
         $archived = 0;
@@ -181,7 +184,7 @@ class AdminController extends Controller
             $result['action'] === 'archived' ? $archived++ : $deleted++;
         }
 
-        return back()->with('success', "{$archived} akun diarsipkan dan {$deleted} akun tanpa histori dihapus.");
+        return back()->with('success', $this->removalMessage($archived, $deleted));
     }
 
     public function deleteTeacher(Teacher $teacher, TeacherLifecycleService $lifecycle)
@@ -190,8 +193,8 @@ class AdminController extends Controller
 
         $result = $lifecycle->archiveOrDeleteTeacher($teacher);
         $message = $result['action'] === 'archived'
-            ? 'Data guru diarsipkan agar seluruh histori tetap tersimpan.'
-            : 'Data guru tanpa histori berhasil dihapus.';
+            ? 'Akun dinonaktifkan. Riwayat absen, izin, dan gajinya tetap tersimpan.'
+            : 'Akun sudah dihapus.';
 
         return back()->with('success', $message);
     }
@@ -206,9 +209,9 @@ class AdminController extends Controller
     public function updateLocation(Request $request)
     {
         $data = $request->validate([
-            'nama_lokasi' => 'required',
-            'latitude' => 'required|numeric',
-            'longitude' => 'required|numeric',
+            'nama_lokasi' => 'required|string|max:100',
+            'latitude' => 'required|numeric|between:-90,90',
+            'longitude' => 'required|numeric|between:-180,180',
             'radius_meter' => 'required|integer|min:20',
             'max_gps_accuracy' => 'required|integer|min:20|max:1000',
         ]);
@@ -218,13 +221,11 @@ class AdminController extends Controller
             $data + ['status' => 'aktif']
         );
 
-        return back()->with('success', 'Lokasi sekolah berhasil diperbarui.');
+        return back()->with('success', 'Lokasi sekolah sudah disimpan.');
     }
 
     public function users(Request $request)
     {
-        // $perPage = $this->resolvePerPage($request);
-
         $users = User::where('role', 'super_admin')
             ->orderBy('role', 'desc')
             ->paginate(7)
@@ -262,7 +263,7 @@ class AdminController extends Controller
 
         return redirect()
             ->route('admin.users')
-            ->with('success', 'Data admin berhasil ditambahkan.');
+            ->with('success', 'Admin sudah ditambahkan.');
     }
 
     public function editUser(User $user)
@@ -295,9 +296,13 @@ class AdminController extends Controller
 
         $user->update($data);
 
+        if ($user->is($request->user())) {
+            $request->session()->put('auth.password_hash', $user->getAuthPassword());
+        }
+
         return redirect()
             ->route('admin.users')
-            ->with('success', 'Data admin berhasil diperbarui.');
+            ->with('success', 'Data admin sudah disimpan.');
     }
 
     public function bulkDeleteUsers(Request $request, TeacherLifecycleService $lifecycle)
@@ -313,7 +318,7 @@ class AdminController extends Controller
             ->values();
 
         if ($userIds->isEmpty()) {
-            return back()->with('error', 'Akun yang sedang digunakan tidak boleh dihapus.');
+            return back()->with('error', 'Anda tidak bisa menghapus akun sendiri.');
         }
 
         $users = User::where('role', 'super_admin')->whereIn('id', $userIds)->get();
@@ -325,7 +330,7 @@ class AdminController extends Controller
             $result['action'] === 'archived' ? $archived++ : $deleted++;
         }
 
-        return back()->with('success', "{$archived} akun admin diarsipkan dan {$deleted} akun tanpa histori dihapus.");
+        return back()->with('success', $this->removalMessage($archived, $deleted));
     }
 
     public function deleteUser(User $user, TeacherLifecycleService $lifecycle)
@@ -333,30 +338,28 @@ class AdminController extends Controller
         abort_unless($user->role === 'super_admin', 404);
 
         if (auth()->id() === $user->id) {
-            return back()->with('error', 'Akun yang sedang digunakan tidak boleh dihapus.');
+            return back()->with('error', 'Anda tidak bisa menghapus akun sendiri.');
         }
 
         $result = $lifecycle->archiveOrDeleteUser($user);
         $message = $result['action'] === 'archived'
-            ? 'Akun admin diarsipkan agar histori tetap tersimpan.'
-            : 'Data admin tanpa histori berhasil dihapus.';
+            ? 'Akun dinonaktifkan. Riwayatnya tetap tersimpan.'
+            : 'Akun sudah dihapus.';
 
         return back()->with('success', $message);
     }
 
     public function toggleUserStatus(User $user)
     {
-        abort_unless($user->role === 'super_admin', 404);
-
         if (auth()->id() === $user->id && $user->status === 'aktif') {
-            return back()->with('error', 'Akun yang sedang digunakan tidak boleh dinonaktifkan.');
+            return back()->with('error', 'Anda tidak bisa menonaktifkan akun sendiri.');
         }
 
         // status tidak fillable — set eksplisit.
         $user->status = $user->status === 'aktif' ? 'nonaktif' : 'aktif';
         $user->save();
 
-        return back()->with('success', 'Status admin berhasil diubah.');
+        return back()->with('success', 'Akun '.($user->name ?? $user->username).($user->status === 'aktif' ? ' diaktifkan.' : ' dinonaktifkan.'));
     }
 
     public function exportTeacherAccountsExcel()
@@ -385,12 +388,21 @@ class AdminController extends Controller
         ]);
     }
 
-    private function resolvePerPage(Request $request, int $default = 7): int
+    public function downloadLoginQrCode()
     {
-        $allowed = [7, 14, 21, 28, 35, 70];
-        $perPage = (int) $request->input('per_page', $default);
+        // Alamatnya dari APP_URL, bukan dari Host permintaan, supaya kode yang dicetak selalu menunjuk ke situs resmi.
+        $url = rtrim((string) config('app.url'), '/').route('login', [], false);
+        $image = (new PngWriter)->write(new QrCode(data: $url, errorCorrectionLevel: ErrorCorrectionLevel::Quartile, size: 1000, margin: 40));
 
-        return in_array($perPage, $allowed, true) ? $perPage : $default;
+        return response()->streamDownload(fn () => print $image->getString(), 'kode-qr-absensi.png', ['Content-Type' => 'image/png']);
+    }
+
+    private function removalMessage(int $archived, int $deleted): string
+    {
+        return implode(' ', array_filter([
+            $deleted ? "{$deleted} akun dihapus." : null,
+            $archived ? "{$archived} akun dinonaktifkan karena sudah punya riwayat." : null,
+        ]));
     }
 
     private function strongPasswordRule(): Password

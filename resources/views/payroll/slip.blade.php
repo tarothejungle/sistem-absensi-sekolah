@@ -19,7 +19,7 @@
 <body>
 <div class="box">
     <h2>Slip Gaji Guru</h2>
-    <p class="subtitle">MI Lantaburo - Periode {{ $period->nama_periode }}</p>
+    <p class="subtitle">MI Lantaburo, {{ $period->nama_periode }}</p>
 
     <table class="no-border">
         <tr><td width="150">Nama</td><td>: {{ $item->teacher->nama_lengkap ?? '-' }}</td></tr>
@@ -30,8 +30,8 @@
     <table>
         <tr><th>Komponen</th><th class="right">Nominal</th></tr>
         <tr><td>Gaji Pokok</td><td class="right">Rp {{ number_format($item->gaji_pokok, 0, ',', '.') }}</td></tr>
-        <tr><td>Potongan Ketidakhadiran</td><td class="right">- Rp {{ number_format($item->potongan_absen, 0, ',', '.') }}</td></tr>
-        <tr><td>Tambahan Guru Infal/Pengganti</td><td class="right">+ Rp {{ number_format($item->tambahan_infal, 0, ',', '.') }}</td></tr>
+        <tr><td>Potongan Tidak Hadir</td><td class="right">- Rp {{ number_format($item->potongan_absen, 0, ',', '.') }}</td></tr>
+        <tr><td>Tambahan Menggantikan Guru Lain</td><td class="right">+ Rp {{ number_format($item->tambahan_infal, 0, ',', '.') }}</td></tr>
         <tr><td class="total">Gaji Bersih</td><td class="right total">Rp {{ number_format($item->gaji_bersih, 0, ',', '.') }}</td></tr>
     </table>
 

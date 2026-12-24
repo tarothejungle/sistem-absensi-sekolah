@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
     <meta charset="UTF-8">
-    <title>Laporan Absensi</title>
+    <title>Rekap Absensi Guru</title>
 
     <style>
         body {
@@ -47,10 +47,10 @@
 </head>
 <body>
 
-    <h2>Laporan Absensi Sekolah</h2>
+    <h2>Rekap Absensi Guru</h2>
 
     <div class="subtitle">
-        Sistem Absensi Sekolah MI Lantaburo
+        MI Lantaburo
     </div>
 
     <table>
@@ -74,14 +74,14 @@
                     <td>{{ $attendance->check_in_time ? \Carbon\Carbon::parse($attendance->check_in_time)->timezone('Asia/Jakarta')->format('H:i') : '-' }}</td>
                     <td>{{ $attendance->check_out_time ? \Carbon\Carbon::parse($attendance->check_out_time)->timezone('Asia/Jakarta')->format('H:i') : '-' }}</td>
                     <td>
-                        {{ ucfirst(str_replace('_', ' ', $attendance->status_kehadiran)) }}
-                        @if($attendance->temporaryLeaveRequest) (Grace izin sementara #{{ $attendance->temporaryLeaveRequest->id }}) @endif
+                        {{ $attendance->statusLabel() }}
+                        @if($note = $attendance->originNote()) ({{ $note }}) @endif
                     </td>
                     <td>{{ $attendance->keterlambatan_menit ?? 0 }} menit</td>
                 </tr>
             @empty
                 <tr>
-                    <td colspan="7" class="text-center">Belum ada data absensi.</td>
+                    <td colspan="7" class="text-center">Belum ada catatan absen.</td>
                 </tr>
             @endforelse
         </tbody>

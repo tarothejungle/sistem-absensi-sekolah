@@ -146,23 +146,16 @@ class SecurityHardeningTest extends TestCase
         $this->assertSame('Nama Aman', ExcelCell::escape('Nama Aman'));
     }
 
-    public function test_app_layout_uses_csp_safe_event_listeners(): void
+    public function test_no_view_uses_inline_handlers_blocked_by_csp(): void
     {
-        $layout = (string) file_get_contents(resource_path('views/layouts/app.blade.php'));
+        $views = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator(resource_path('views'), \FilesystemIterator::SKIP_DOTS));
 
-        $this->assertStringNotContainsString('onclick=', $layout);
-        $this->assertStringContainsString(
-            "notificationToggleButton.addEventListener('click', toggleNotificationDropdown)",
-            $layout
-        );
-        $this->assertStringContainsString(
-            "profileToggleButton.addEventListener('click', toggleProfileDropdown)",
-            $layout
-        );
-        $this->assertStringContainsString(
-            "button.addEventListener('click', toggleSidebar)",
-            $layout
-        );
+        foreach ($views as $view) {
+            $source = (string) file_get_contents($view->getPathname());
+
+            $this->assertDoesNotMatchRegularExpression('/\son(click|submit|change|input|load|error)\s*=\s*["\']/i', $source, $view->getPathname());
+            $this->assertDoesNotMatchRegularExpression('/<script(?! nonce=)/i', $source, $view->getPathname());
+        }
     }
 
     private function createTeacherUser(string $role): array

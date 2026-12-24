@@ -21,8 +21,8 @@ class PasswordResetController extends Controller
         $request->validate([
             'email' => 'required|email',
         ], [
-            'email.required' => 'Email wajib diisi.',
-            'email.email' => 'Format email tidak valid.',
+            'email.required' => 'Email belum diisi.',
+            'email.email' => 'Penulisan emailnya belum benar.',
         ]);
 
         try {
@@ -35,16 +35,16 @@ class PasswordResetController extends Controller
 
             return back()
                 ->withInput($request->only('email'))
-                ->with('error', 'Maaf, sistem sedang tidak dapat mengirim email reset password. Silakan coba beberapa saat lagi atau hubungi admin.');
+                ->with('error', 'Emailnya belum bisa dikirim. Coba lagi nanti, atau minta bantuan admin sekolah.');
         }
 
         if ($status === Password::RESET_THROTTLED) {
             return back()
                 ->withInput($request->only('email'))
-                ->with('error', 'Anda baru saja meminta link reset. Silakan tunggu beberapa saat sebelum mencoba lagi.');
+                ->with('error', 'Tautannya baru saja diminta. Cek email Anda dulu, atau coba lagi sebentar.');
         }
 
-        return back()->with('success', 'Jika email terdaftar, link reset password akan dikirim ke email tersebut.');
+        return back()->with('success', 'Kalau email itu terdaftar, tautannya akan masuk sebentar lagi. Cek juga folder spam.');
     }
 
     public function showResetForm(Request $request, string $token)
@@ -62,10 +62,10 @@ class PasswordResetController extends Controller
             'email' => 'required|email',
             'password' => ['required', 'confirmed', \App\Support\PasswordPolicy::rule()],
         ], [
-            'email.required' => 'Email wajib diisi.',
-            'password.required' => 'Password baru wajib diisi.',
-            'password.min' => 'Password minimal 8 karakter.',
-            'password.confirmed' => 'Konfirmasi password tidak sesuai.',
+            'email.required' => 'Email belum diisi.',
+            'password.required' => 'Kata sandi baru belum diisi.',
+            'password.min' => 'Kata sandi minimal 8 karakter.',
+            'password.confirmed' => 'Kedua kata sandi baru tidak sama.',
         ]);
 
         $status = Password::reset(
@@ -83,9 +83,9 @@ class PasswordResetController extends Controller
         if ($status === Password::PASSWORD_RESET) {
             return redirect()
                 ->route('login')
-                ->with('success', 'Password berhasil diubah. Silakan login dengan password baru.');
+                ->with('success', 'Kata sandi sudah diganti. Silakan masuk pakai yang baru.');
         }
 
-        return back()->with('error', 'Token reset password tidak valid atau sudah kedaluwarsa.');
+        return back()->with('error', 'Tautan ini sudah tidak berlaku. Minta yang baru.');
     }
 }

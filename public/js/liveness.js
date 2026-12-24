@@ -22,21 +22,21 @@
             return modelsPromise;
         }
         if (!global.faceapi?.nets?.tinyFaceDetector || !global.faceapi?.nets?.faceLandmark68Net) {
-            throw new Error('Model deteksi wajah browser belum tersedia.');
+            throw new Error('Pengenal wajah belum selesai dimuat. Muat ulang halaman, lalu coba lagi.');
         }
         modelsPromise = Promise.all([
             global.faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
             global.faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
-        ]);
+        ]).catch(function (error) { modelsPromise = null; throw error; });
         return modelsPromise;
     }
 
     async function startCamera(video) {
         if (!video) {
-            throw new Error('Elemen kamera tidak tersedia.');
+            throw new Error('Kamera belum siap. Muat ulang halaman, lalu coba lagi.');
         }
         if (!navigator.mediaDevices?.getUserMedia) {
-            throw new Error('Browser tidak mendukung akses kamera. Gunakan HTTPS atau localhost.');
+            throw new Error('Browser ini tidak bisa membuka kamera. Coba pakai browser lain.');
         }
         if (!video.srcObject) {
             video.srcObject = await navigator.mediaDevices.getUserMedia({
@@ -99,7 +99,7 @@
 
     function captureFrame(video, canvas) {
         if (!video.videoWidth || !video.videoHeight) {
-            throw new Error('Kamera belum siap. Tunggu sampai gambar kamera muncul.');
+            throw new Error('Kamera belum siap. Tunggu sampai gambarnya muncul.');
         }
         const maxWidth = 640;
         const scale = Math.min(1, maxWidth / video.videoWidth);
@@ -122,23 +122,23 @@
             const yaw = await detectPose(video).catch(function () { return null; });
             if (yaw === null) {
                 stable = 0;
-                lastMessage = 'Pastikan tepat satu wajah terlihat jelas.';
+                lastMessage = 'Pastikan hanya wajah Anda yang terlihat.';
             } else if (poseMatches(step, yaw)) {
                 stable += 1;
                 lastMessage = step === 'center'
-                    ? (isFinalCenter ? 'Tahan posisi lurus seperti langkah pertama...' : 'Tahan wajah lurus...')
-                    : step === 'turn_left' ? 'Tahan posisi menoleh kiri...' : 'Tahan posisi menoleh kanan...';
+                    ? (isFinalCenter ? 'Tahan, tetap lurus...' : 'Tahan, tetap lurus...')
+                    : step === 'turn_left' ? 'Tahan, tetap menoleh ke kiri...' : 'Tahan, tetap menoleh ke kanan...';
             } else {
                 stable = 0;
                 lastMessage = step === 'center'
-                    ? (isFinalCenter ? 'Kembalikan wajah lurus ke kamera.' : 'Hadapkan wajah lurus ke kamera.')
-                    : step === 'turn_left' ? 'Ikuti instruksi: menoleh ke kiri.' : 'Ikuti instruksi: menoleh ke kanan.';
+                    ? (isFinalCenter ? 'Sekarang lihat lurus lagi ke kamera.' : 'Lihat lurus ke kamera.')
+                    : step === 'turn_left' ? 'Menoleh ke kiri.' : 'Menoleh ke kanan.';
             }
             setStatus(onStatus, lastMessage);
             if (stable >= 3) return;
             await wait(180);
         }
-        throw new Error('Gerakan liveness belum terbaca. Pastikan pencahayaan cukup lalu coba lagi.');
+        throw new Error('Gerakannya belum terbaca. Cari tempat yang lebih terang, lalu coba lagi.');
     }
 
     async function requestChallenge(purpose, sessionId) {
@@ -157,7 +157,7 @@
         });
         const result = await response.json().catch(function () { return {}; });
         if (!response.ok || !result.challenge_id || !Array.isArray(result.steps)) {
-            throw new Error(result.message || 'Challenge liveness tidak dapat dibuat.');
+            throw new Error(result.message || 'Arahannya belum siap. Coba lagi.');
         }
         return result;
     }
@@ -174,9 +174,9 @@
             const step = challenge.steps[index];
             const isFinalCenter = step === 'center' && index === challenge.steps.length - 1;
             const label = step === 'center'
-                ? (isFinalCenter ? 'kembali lurus ke kamera' : 'lurus ke kamera')
+                ? (isFinalCenter ? 'lihat lurus lagi ke kamera' : 'lihat lurus ke kamera')
                 : step === 'turn_left' ? 'menoleh ke kiri' : 'menoleh ke kanan';
-            setStatus(options.onStatus, 'Langkah ' + (index + 1) + '/' + challenge.steps.length + ': ' + label + '.');
+            setStatus(options.onStatus, 'Langkah ' + (index + 1) + '/' + challenge.steps.length + ', ' + label + '.');
             if (typeof options.onStep === 'function') options.onStep(index, step, 'active');
             await waitForPose(video, step, options.onStatus, isFinalCenter);
             frames.push(captureFrame(video, canvas));

@@ -1,12 +1,16 @@
-﻿<?php
+<?php
 
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\AttendanceSessionController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\AnnouncementController;
 use App\Http\Controllers\AttendanceController;
+use App\Http\Controllers\AttendanceCorrectionController;
+use App\Http\Controllers\AttendanceRecoveryController;
 use App\Http\Controllers\BiometricLivenessController;
 use App\Http\Controllers\LeaveRequestController;
+use App\Http\Controllers\MaintenanceController;
 use App\Http\Controllers\AdminController;
 use App\Http\Controllers\ReportController;
 use App\Models\User;
@@ -96,6 +100,10 @@ Route::middleware(['auth', 'session.idle'])->group(function () {
         Route::patch('/leave/{leave}/infal/approve', [LeaveRequestController::class, 'approveInfal'])->name('leave.infal.approve');
         Route::patch('/leave/{leave}/infal/reject', [LeaveRequestController::class, 'rejectInfal'])->name('leave.infal.reject');
 
+        Route::post('/announcements/accept', [AnnouncementController::class, 'accept'])
+            ->middleware('throttle:30,1')
+            ->name('announcements.accept');
+
         Route::get('/infal-report', [InfalReportController::class, 'index'])->name('infal.report.index');
         Route::get('/infal-report/pdf', [InfalReportController::class, 'pdf'])->name('infal.report.pdf');
         Route::get('/infal-report/excel', [InfalReportController::class, 'excel'])->name('infal.report.excel');
@@ -110,13 +118,54 @@ Route::middleware(['auth', 'session.idle'])->group(function () {
             ->middleware('throttle:face-enrollment')
             ->name('profile.face-enrollment.store');
 
-        Route::get('/profile/password', [ProfileController::class, 'password'])->name('profile.password.form');
         Route::post('/profile/password', [ProfileController::class, 'updatePassword'])->name('profile.password');
 
         Route::delete('/profile/photo', [ProfileController::class, 'deletePhoto'])->name('profile.photo.delete');
     });
 
+    Route::prefix('attendance/corrections')->name('corrections.')->middleware('active')->group(function () {
+        Route::middleware('role:super_admin,'.implode(',', User::ATTENDANCE_ROLES))->group(function () {
+            Route::get('/', [AttendanceCorrectionController::class, 'index'])->name('index');
+            Route::post('/{correction}/decision', [AttendanceCorrectionController::class, 'decide'])
+                ->middleware('throttle:30,1')
+                ->name('decide');
+        });
+        Route::post('/', [AttendanceCorrectionController::class, 'store'])
+            ->middleware(['role:'.implode(',', User::ATTENDANCE_ROLES), 'throttle:10,1'])
+            ->name('store');
+        Route::middleware(['role:super_admin', 'throttle:10,1'])->group(function () {
+            Route::post('/settings', [AttendanceCorrectionController::class, 'configure'])->name('settings');
+            Route::post('/settings/reset-quota', [AttendanceCorrectionController::class, 'resetQuota'])->name('reset-quota');
+        });
+    });
+
     Route::middleware(['active', 'role:super_admin'])->group(function () {
+        Route::prefix('admin/recovery')->name('admin.recovery.')->group(function () {
+            Route::get('/', [AttendanceRecoveryController::class, 'index'])->name('index');
+            Route::get('/template', [AttendanceRecoveryController::class, 'template'])->name('template');
+            Route::get('/{batch}', [AttendanceRecoveryController::class, 'show'])->whereNumber('batch')->name('show');
+            Route::middleware('throttle:10,1')->whereNumber('batch')->group(function () {
+                Route::post('/', [AttendanceRecoveryController::class, 'preview'])->name('preview');
+                Route::post('/{batch}/commit', [AttendanceRecoveryController::class, 'commit'])->name('commit');
+                Route::post('/{batch}/cancel', [AttendanceRecoveryController::class, 'cancel'])->name('cancel');
+            });
+        });
+
+        Route::prefix('admin/maintenance')->name('admin.maintenance.')->group(function () {
+            Route::get('/', [MaintenanceController::class, 'index'])->name('index');
+            Route::post('/', [MaintenanceController::class, 'start'])->name('start');
+            Route::post('/end', [MaintenanceController::class, 'end'])->name('end');
+            Route::post('/reviews/{review}', [MaintenanceController::class, 'resolve'])->whereNumber('review')->name('resolve');
+        });
+
+        Route::prefix('admin/announcements')->name('admin.announcements.')->group(function () {
+            Route::get('/', [AnnouncementController::class, 'index'])->name('index');
+            Route::post('/', [AnnouncementController::class, 'store'])->name('store');
+            Route::put('/{announcement}', [AnnouncementController::class, 'update'])->name('update');
+            Route::patch('/{announcement}/toggle', [AnnouncementController::class, 'toggle'])->name('toggle');
+            Route::delete('/{announcement}', [AnnouncementController::class, 'destroy'])->name('destroy');
+        });
+
         Route::get('/admin/teachers', [AdminController::class, 'teachers'])->name('admin.teachers');
         Route::get('/admin/teachers/create', [AdminController::class, 'createTeacher'])->name('admin.teachers.create');
         Route::post('/admin/teachers', [AdminController::class, 'storeTeacher'])->name('admin.teachers.store');
@@ -128,6 +177,7 @@ Route::middleware(['auth', 'session.idle'])->group(function () {
         Route::delete('/admin/teachers/{teacher}', [AdminController::class, 'deleteTeacher'])->name('admin.teachers.delete');
         Route::get('/admin/teachers/export/excel', [AdminController::class, 'exportTeacherAccountsExcel'])->name('admin.teachers.export.excel');
         Route::get('/admin/teachers/export/pdf', [AdminController::class, 'exportTeacherAccountsPdf'])->name('admin.teachers.export.pdf');
+        Route::get('/admin/teachers/export/qr-code', [AdminController::class, 'downloadLoginQrCode'])->name('admin.teachers.export.qr-code');
 
         Route::get('/admin/users', [AdminController::class, 'users'])->name('admin.users');
         Route::get('/admin/users/create', [AdminController::class, 'createUser'])->name('admin.users.create');
@@ -189,6 +239,8 @@ Route::middleware(['auth', 'session.idle'])->group(function () {
 
         Route::get('/admin/work-schedules', [WorkScheduleController::class, 'index'])
             ->name('admin.work-schedules.index');
+        Route::post('/admin/work-schedules/bulk', [WorkScheduleController::class, 'bulk'])
+            ->name('admin.work-schedules.bulk');
         Route::put('/admin/work-schedules/{teacher}', [WorkScheduleController::class, 'update'])
             ->name('admin.work-schedules.update');
     });

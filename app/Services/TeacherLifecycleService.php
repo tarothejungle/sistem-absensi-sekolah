@@ -30,6 +30,7 @@ class TeacherLifecycleService
             }
 
             $teacherId = $teacher?->id;
+            $lockedUser->pushSubscriptions()->delete();
             $teacher?->salary()->delete();
             $teacher?->delete();
             $lockedUser->delete();

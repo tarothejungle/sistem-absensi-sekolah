@@ -11,12 +11,6 @@ use Illuminate\Http\Request;
 
 class AioAttendanceReportController extends Controller
 {
-    private const MONTH_NAMES_ID = [
-        1 => 'Januari', 2 => 'Februari', 3 => 'Maret', 4 => 'April',
-        5 => 'Mei', 6 => 'Juni', 7 => 'Juli', 8 => 'Agustus',
-        9 => 'September', 10 => 'Oktober', 11 => 'November', 12 => 'Desember',
-    ];
-
     public function __invoke(Request $request)
     {
         $data = $request->validate([
@@ -143,17 +137,6 @@ class AioAttendanceReportController extends Controller
             }
         };
 
-        $statusLabels = [
-            'hadir' => 'Hadir',
-            'terlambat' => 'Terlambat',
-            'hadir_tidak_lengkap' => 'Hadir Tidak Lengkap',
-            'izin' => 'Izin',
-            'sakit' => 'Sakit',
-            'cuti' => 'Cuti',
-            'tugas_luar' => 'Tugas Luar',
-            'alfa' => 'Alfa',
-        ];
-
         $staff = [];
         foreach ($teachers as $teacher) {
             $primarySessionId = $primarySessionMap[$teacher->id] ?? null;
@@ -208,8 +191,7 @@ class AioAttendanceReportController extends Controller
                 }
 
                 $status = $att->status_kehadiran;
-                $noteBase = $statusLabels[$status] ?? ($status ? ucfirst(str_replace('_', ' ', $status)) : null);
-                $note = $noteBase;
+                $note = $att->statusLabel();
 
                 if ($status === 'terlambat' && $att->keterlambatan_menit) {
                     $note = "Terlambat {$att->keterlambatan_menit} menit";
@@ -259,7 +241,7 @@ class AioAttendanceReportController extends Controller
                 'period' => [
                     'month' => $month,
                     'year' => $year,
-                    'month_name' => self::MONTH_NAMES_ID[$month],
+                    'month_name' => Carbon::create($year, $month)->translatedFormat('F'),
                     'academic_year' => $academicYear,
                     'timezone' => $timezone,
                 ],

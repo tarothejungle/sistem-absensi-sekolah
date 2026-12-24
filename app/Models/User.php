@@ -2,14 +2,17 @@
 
 namespace App\Models;
 
+use App\Support\PushEndpointValidator;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
-use Illuminate\Database\Eloquent\Relations\HasOne;
-use Illuminate\Database\Eloquent\Relations\HasMany;
+use NotificationChannels\WebPush\HasPushSubscriptions;
 
 class User extends Authenticatable
 {
-    use Notifiable;
+    use HasPushSubscriptions, Notifiable;
 
     public const ATTENDANCE_ROLES = [
         'guru',
@@ -22,7 +25,9 @@ class User extends Authenticatable
     // pernah bisa diubah lewat mass-assignment (mis. $user->update($request->all())).
     // Keduanya hanya boleh diset eksplisit via forceFill() di endpoint admin.
     protected $fillable = ['username', 'name', 'email', 'profile_photo', 'instansi_mengajar', 'tempat_lahir', 'tanggal_lahir', 'pendidikan_terakhir', 'password', 'last_login'];
+
     protected $hidden = ['password', 'remember_token'];
+
     protected $casts = ['last_login' => 'datetime', 'password' => 'hashed'];
 
     public function teacher(): HasOne
@@ -35,9 +40,21 @@ class User extends Authenticatable
         return $this->hasMany(AppNotification::class);
     }
 
-    public function pushSubscriptions(): HasMany
+    public function routeNotificationForWebPush(): Collection
     {
-        return $this->hasMany(PushSubscription::class);
+        $validator = app(PushEndpointValidator::class);
+
+        return $this->pushSubscriptions->filter(function (PushSubscription $subscription) use ($validator): bool {
+            try {
+                $validator->validate($subscription->endpoint);
+
+                return true;
+            } catch (\Throwable $exception) {
+                report($exception);
+
+                return false;
+            }
+        });
     }
 
     public function hasAttendanceAccess(): bool

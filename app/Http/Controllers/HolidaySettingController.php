@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\HolidaySetting;
+use App\Services\DailyAttendanceStatusService;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
@@ -20,9 +21,9 @@ class HolidaySettingController extends Controller
     {
         $data = $this->validatedData($request);
 
-        HolidaySetting::create($data);
+        $this->clearAutomaticStatuses(HolidaySetting::create($data));
 
-        return back()->with('success', 'Hari libur berhasil ditambahkan.');
+        return back()->with('success', 'Hari libur sudah ditambahkan.');
     }
 
     public function update(Request $request, HolidaySetting $holiday)
@@ -30,15 +31,16 @@ class HolidaySettingController extends Controller
         $data = $this->validatedData($request, $holiday);
 
         $holiday->update($data);
+        $this->clearAutomaticStatuses($holiday);
 
-        return back()->with('success', 'Hari libur berhasil diperbarui.');
+        return back()->with('success', 'Hari libur sudah disimpan.');
     }
 
     public function destroy(HolidaySetting $holiday)
     {
         $holiday->delete();
 
-        return back()->with('success', 'Hari libur berhasil dihapus.');
+        return back()->with('success', 'Hari libur sudah dihapus.');
     }
 
     public function toggle(HolidaySetting $holiday)
@@ -46,8 +48,20 @@ class HolidaySettingController extends Controller
         $holiday->update([
             'status' => $holiday->status === 'aktif' ? 'nonaktif' : 'aktif',
         ]);
+        $this->clearAutomaticStatuses($holiday);
 
-        return back()->with('success', 'Status hari libur berhasil diubah.');
+        return back()->with('success', $holiday->nama_libur.($holiday->status === 'aktif' ? ' diaktifkan.' : ' dinonaktifkan.'));
+    }
+
+    /**
+     * Libur yang baru ditetapkan setelah harinya lewat harus menghapus alfa otomatis,
+     * karena scheduler hanya meninjau kemarin dan hari ini. Absensi nyata tidak disentuh.
+     */
+    private function clearAutomaticStatuses(HolidaySetting $holiday): void
+    {
+        if ($holiday->status === 'aktif' && $holiday->tanggal->toDateString() <= now(config('app.timezone'))->toDateString()) {
+            app(DailyAttendanceStatusService::class)->syncForDate($holiday->tanggal->toDateString());
+        }
     }
 
     private function validatedData(Request $request, ?HolidaySetting $holiday = null): array

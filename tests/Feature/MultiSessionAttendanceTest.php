@@ -12,7 +12,6 @@ use App\Services\DailyAttendanceStatusService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Tests\Concerns\InteractsWithLiveness;
 use Tests\TestCase;

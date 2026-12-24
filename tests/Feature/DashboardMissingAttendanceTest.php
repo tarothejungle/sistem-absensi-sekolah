@@ -46,7 +46,7 @@ class DashboardMissingAttendanceTest extends TestCase
             $response = $this->actingAs($viewer)->get(route('dashboard'));
 
             $response->assertOk();
-            $response->assertSee('Guru Belum Absen Hari Ini');
+            $response->assertSee('Belum absen');
             $response->assertSee($missingTeacher->nama_lengkap);
 
             $missingTeachers = $response->viewData('guruBelumAbsenHariIni');
@@ -64,6 +64,35 @@ class DashboardMissingAttendanceTest extends TestCase
             ->firstOrFail();
 
         $this->assertSame('alfa', $missingAttendance->status_kehadiran);
+    }
+
+    public function test_dashboard_lists_only_the_sessions_a_teacher_missed(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2037-08-10 08:30:00', 'Asia/Jakarta'));
+
+        $attended = $this->createSession();
+        $missed = $this->createSession();
+        $attended->update(['nama_sesi' => 'Sesi Sudah Masuk']);
+        $missed->update(['nama_sesi' => 'Sesi Terlewat']);
+        [$teacher] = $this->createTeacherUser('guru', 'Guru Dua Sesi Dashboard');
+        $teacher->attendanceSessions()->attach([$attended->id, $missed->id]);
+        $this->createAttendance($teacher, $attended, [
+            'check_in_time' => Carbon::parse('2037-08-10 07:00:00', 'Asia/Jakarta'),
+            'check_out_time' => null,
+            'status_kehadiran' => 'hadir',
+            'keterlambatan_menit' => 0,
+        ]);
+
+        $rows = $this->actingAs($this->createUser('super_admin', 'Viewer Dua Sesi'))
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->viewData('daftar')
+            ->where('nama', $teacher->nama_lengkap)
+            ->pluck('status', 'sesi');
+
+        $this->assertSame('hadir', $rows['Sesi Sudah Masuk']);
+        $this->assertContains($rows['Sesi Terlewat'], ['alfa', 'belum']);
+        $this->assertCount(2, $rows);
     }
 
     public function test_only_roles_with_attendance_access_are_required_to_attend(): void

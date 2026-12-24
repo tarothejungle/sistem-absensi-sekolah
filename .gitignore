@@ -62,3 +62,11 @@ yarn-error.log
 /leave_attachments/
 /public/profile_photo/
 /public/leave_attachments/
+
+# Catatan dan alat kerja lokal, tidak dibutuhkan untuk menjalankan aplikasi
+/.harness/
+/AGENTS.md
+/docs/
+/scripts/
+/tools/
+*.enc

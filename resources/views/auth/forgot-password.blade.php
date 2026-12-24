@@ -1,139 +1,21 @@
-<!DOCTYPE html>
-<html lang="id">
-<head>
-    <meta charset="UTF-8">
-    <title>Lupa Password - Sistem Absensi Sekolah</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    @include('partials.pwa-head')
+@extends('layouts.guest')
+@section('title', 'Lupa kata sandi')
 
-    <link 
-        href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous"
-        rel="stylesheet"
-    >
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+@section('content')
+<h1>Lupa kata sandi</h1>
+<p class="lead">Tulis email akun Anda. Nanti kami kirim tautan untuk membuat kata sandi baru.</p>
 
-    <style>
-        body {
-            min-height: 100vh;
-            margin: 0;
-            background: #f3f4f6;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-family: Plus Jakarta Sans, sans-serif;
-        }
+@if (session('success'))
+    <p class="note ok" role="status">{{ session('success') }}</p>
+@endif
+@if (session('error'))
+    <p class="note bad" role="alert">{{ session('error') }}</p>
+@endif
 
-        .forgot-card {
-            width: 390px;
-            background: #fff;
-            padding: 30px 26px;
-            border-radius: 18px;
-            box-shadow: 0 12px 28px rgba(0, 19, 98, 0.18);
-        }
-
-        .forgot-title {
-            text-align: center;
-            color: #001362;
-            font-weight: 700;
-            font-size: 24px;
-            margin-bottom: 8px;
-        }
-
-        .forgot-subtitle {
-            text-align: center;
-            color: #6b7280;
-            font-size: 14px;
-            margin-bottom: 24px;
-        }
-
-        .form-label {
-            font-weight: 600;
-            color: #001362;
-        }
-
-        .form-control {
-            height: 48px;
-            border-radius: 12px;
-        }
-
-        .btn-submit {
-            height: 48px;
-            border-radius: 12px;
-            background: #001362;
-            border: none;
-            font-weight: 600;
-        }
-
-        .btn-submit:hover {
-            background: #00104f;
-        }
-
-        .back-link {
-            display: block;
-            text-align: center;
-            margin-top: 16px;
-            color: #001362;
-            text-decoration: none;
-            font-weight: 600;
-        }
-    </style>
-    <link href="{{ asset('css/absensi-ui-final.css') }}?v=20260702-form-alert-polish" rel="stylesheet">
-</head>
-<body>
-
-<div class="forgot-card">
-    <img src="{{ asset('images/logo-MI.png') }}" alt="Logo MI" class="auth-mini-logo">
-    <div class="forgot-title">Lupa Password</div>
-    <div class="forgot-subtitle">
-        Masukkan email akun Anda. Sistem akan mengirim link reset password.
-    </div>
-
-    @if(session('success'))
-        <div class="alert alert-success">
-            {{ session('success') }}
-        </div>
-    @endif
-
-    @if(session('error'))
-        <div class="alert alert-danger">
-            {{ session('error') }}
-        </div>
-    @endif
-
-    @if($errors->any())
-        <div class="alert alert-danger">
-            {{ $errors->first() }}
-        </div>
-    @endif
-
-    <form action="{{ route('password.email') }}" method="POST">
-        @csrf
-
-        <div class="mb-3">
-            <label class="form-label">Email</label>
-            <input 
-                type="email" 
-                name="email" 
-                class="form-control" 
-                value="{{ old('email') }}" 
-                placeholder="Masukkan email akun"
-                required
-            >
-        </div>
-
-        <button type="submit" class="btn btn-primary btn-submit w-100">
-            <i class="bi bi-send"></i>
-            Kirim Link Reset Password
-        </button>
-    </form>
-
-    <a href="{{ route('login') }}" class="back-link">
-        Kembali ke Login
-    </a>
-</div>
-
-</body>
-</html>
+<form action="{{ route('password.email') }}" method="POST">
+    @csrf
+    <x-field name="email" type="email" label="Email" :value="old('email')" autocomplete="email" required />
+    <button type="submit" class="btn pri wide">Kirim tautan</button>
+</form>
+<a class="link" href="{{ route('login') }}">Kembali ke halaman masuk</a>
+@endsection

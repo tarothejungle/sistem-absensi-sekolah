@@ -12,7 +12,6 @@ use App\Services\WorkScheduleResolver;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Validation\Rule;
 
 class AttendanceController extends Controller
 {
@@ -20,8 +19,8 @@ class AttendanceController extends Controller
     {
         if (! auth()->user()->hasAttendanceAccess()) {
             return redirect()
-                ->route('dashboard')
-                ->with('error', 'Halaman absensi hanya dapat diakses oleh guru.');
+                ->route('profile.edit')
+                ->with('error', 'Halaman absen hanya untuk guru dan staf.');
         }
 
         $teacher = auth()->user()->teacher;
@@ -29,8 +28,8 @@ class AttendanceController extends Controller
 
         if (! $teacher) {
             return redirect()
-                ->route('dashboard')
-                ->with('error', 'Data guru belum tersedia untuk akun ini.');
+                ->route('profile.edit')
+                ->with('error', 'Akun ini belum terhubung ke data guru. Hubungi admin sekolah.');
         }
 
         $teacher->load('faceEnrollment');
@@ -89,10 +88,17 @@ class AttendanceController extends Controller
             ->paginate($perPage)
             ->withQueryString();
 
-        return view('attendance.index', compact(
+        $response = response()->view('attendance.index', compact(
             'sessions', 'activeSession', 'attendances', 'scheduleMessage', 'hariIni',
             'faceEnrollment', 'faceEnrollmentCompatible'
         ));
+
+        $response->setPrivate();
+        $response->headers->set('Cache-Control', 'private, no-store, max-age=0, must-revalidate');
+        $response->headers->set('Pragma', 'no-cache');
+        $response->headers->set('Expires', '0');
+
+        return $response;
     }
 
     private function buildCurrentSessionContexts(
@@ -153,16 +159,18 @@ class AttendanceController extends Controller
 
     public function biometricStatus(Request $request, FaceVerificationService $face)
     {
+        abort_unless(config('biometrics.verification_enabled'), 404);
+
         $teacher = $request->user()->teacher;
 
         if (! $teacher) {
-            return response()->json([
+            return $this->biometricStatusResponse([
                 'ready' => false,
-                'message' => 'Profil guru belum tersedia.',
+                'message' => 'Akun ini belum terhubung ke data guru. Hubungi admin sekolah.',
                 'service' => [
                     'ready' => false,
                     'state' => 'profile_missing',
-                    'message' => 'Profil guru belum tersedia.',
+                    'message' => 'Akun ini belum terhubung ke data guru. Hubungi admin sekolah.',
                     'model_version' => null,
                 ],
                 'enrollment' => [
@@ -176,7 +184,21 @@ class AttendanceController extends Controller
 
         $teacher->load('faceEnrollment');
 
-        return response()->json($face->readiness($teacher->faceEnrollment));
+        return $this->biometricStatusResponse(array_merge(
+            $face->readiness($teacher->faceEnrollment),
+            [
+                'release_version' => (string) config('biometrics.release_version', 'dev'),
+            ],
+        ));
+    }
+
+    private function biometricStatusResponse(array $payload)
+    {
+        return response()
+            ->json($payload)
+            ->header('Cache-Control', 'private, no-store, max-age=0, must-revalidate')
+            ->header('Pragma', 'no-cache')
+            ->header('Expires', '0');
     }
 
     public function checkIn(Request $request, AttendanceService $service)
@@ -186,21 +208,12 @@ class AttendanceController extends Controller
         if (! $teacher) {
             return $this->attendanceResponse([
                 'ok' => false,
-                'message' => 'Profil guru belum tersedia.',
+                'message' => 'Akun ini belum terhubung ke data guru. Hubungi admin sekolah.',
                 'code' => 'profile_missing',
             ]);
         }
 
-        $data = $request->validate([
-            'attendance_session_id' => 'required|exists:attendance_sessions,id',
-            'latitude' => 'required|numeric|between:-90,90',
-            'longitude' => 'required|numeric|between:-180,180',
-            'accuracy' => 'required|numeric|gt:0',
-            'face_image' => [Rule::requiredIf(! config('biometrics.liveness_required')), 'nullable', 'string', 'max:'.config('biometrics.max_frame_characters', 1000000)],
-            'liveness_challenge_id' => [Rule::requiredIf(config('biometrics.liveness_required')), 'nullable', 'uuid'],
-            'liveness_frames' => [Rule::requiredIf(config('biometrics.liveness_required')), 'nullable', 'array', 'size:'.config('biometrics.frame_count', 4)],
-            'liveness_frames.*' => 'required|string|max:'.config('biometrics.max_frame_characters', 1000000),
-        ]);
+        $data = $this->validateAttendance($request);
 
         $result = $service->checkIn($teacher, $data);
 
@@ -214,25 +227,32 @@ class AttendanceController extends Controller
         if (! $teacher) {
             return $this->attendanceResponse([
                 'ok' => false,
-                'message' => 'Profil guru belum tersedia.',
+                'message' => 'Akun ini belum terhubung ke data guru. Hubungi admin sekolah.',
                 'code' => 'profile_missing',
             ]);
         }
 
-        $data = $request->validate([
-            'attendance_session_id' => 'required|exists:attendance_sessions,id',
-            'latitude' => 'required|numeric|between:-90,90',
-            'longitude' => 'required|numeric|between:-180,180',
-            'accuracy' => 'required|numeric|gt:0',
-            'face_image' => [Rule::requiredIf(! config('biometrics.liveness_required')), 'nullable', 'string', 'max:'.config('biometrics.max_frame_characters', 1000000)],
-            'liveness_challenge_id' => [Rule::requiredIf(config('biometrics.liveness_required')), 'nullable', 'uuid'],
-            'liveness_frames' => [Rule::requiredIf(config('biometrics.liveness_required')), 'nullable', 'array', 'size:'.config('biometrics.frame_count', 4)],
-            'liveness_frames.*' => 'required|string|max:'.config('biometrics.max_frame_characters', 1000000),
-        ]);
+        $data = $this->validateAttendance($request);
 
         $result = $service->checkOut($teacher, $data);
 
         return $this->attendanceResponse($result);
+    }
+
+    private function validateAttendance(Request $request): array
+    {
+        $image = 'required|string|max:'.config('biometrics.max_frame_characters', 1000000);
+
+        return $request->validate([
+            'attendance_session_id' => 'required|exists:attendance_sessions,id',
+            'latitude' => 'required|numeric|between:-90,90',
+            'longitude' => 'required|numeric|between:-180,180',
+            'accuracy' => 'required|numeric|gt:0',
+        ] + (config('biometrics.verification_enabled') ? [
+            'liveness_challenge_id' => 'required|uuid',
+            'liveness_frames' => 'required|array|size:'.config('biometrics.frame_count', 4),
+            'liveness_frames.*' => $image,
+        ] : ['face_image' => $image]));
     }
 
     public function photo(Attendance $attendance, string $type)
@@ -249,7 +269,7 @@ class AttendanceController extends Controller
         $path = $this->resolveAttendancePhotoPath($attendance->{$column});
 
         if (! $path) {
-            abort(404, 'Foto absensi tidak ditemukan.');
+            abort(404, 'Foto absen tidak ditemukan.');
         }
 
         $response = response()->file($path);
@@ -268,31 +288,6 @@ class AttendanceController extends Controller
         }
 
         return back()->with($result['ok'] ? 'success' : 'error', $result['message']);
-    }
-
-    private function resolvePerPage(Request $request, int $default = 7): int
-    {
-        $allowed = [7, 14, 21, 28, 35, 70];
-        $perPage = (int) $request->input('per_page', $default);
-
-        return in_array($perPage, $allowed, true) ? $perPage : $default;
-    }
-
-    private function todayHari(): string
-    {
-        $dayMap = [
-            'monday' => 'senin',
-            'tuesday' => 'selasa',
-            'wednesday' => 'rabu',
-            'thursday' => 'kamis',
-            'friday' => 'jumat',
-            'saturday' => 'sabtu',
-            'sunday' => 'minggu',
-        ];
-
-        $todayName = strtolower(now(config('app.timezone'))->englishDayOfWeek);
-
-        return $dayMap[$todayName] ?? 'senin';
     }
 
     private function resolveAttendancePhotoPath(?string $relativePath): ?string

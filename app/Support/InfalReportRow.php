@@ -20,6 +20,10 @@ class InfalReportRow
                 .' - '.self::formatTime($row->jam_selesai ?? null);
         }
 
+        if ($mulai->isSameDay($selesai)) {
+            return $mulai->format('d/m/Y');
+        }
+
         return $mulai->format('d/m/Y').' - '.$selesai->format('d/m/Y');
     }
 

@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
     <meta charset="UTF-8">
-    <title>Data Akun Login Guru</title>
+    <title>Daftar Akun Guru dan Staf</title>
 
     <style>
         body {
@@ -49,22 +49,22 @@
 </head>
 <body>
 
-    <h2>Data Akun Login Guru</h2>
+    <h2>Daftar Akun Guru dan Staf</h2>
     <div class="subtitle">
-        Sistem Absensi Sekolah MI Lantaburo
+        MI Lantaburo
     </div>
 
     <table>
         <thead>
             <tr>
                 <th width="13%">Username</th>
-                <th width="18%">Nama Guru</th>
-                <th width="13%">Role</th>
+                <th width="18%">Nama</th>
+                <th width="13%">Peran</th>
                 <th width="18%">Email</th>
                 <!-- <th width="13%">Jabatan</th>
                 <th width="15%">Mapel</th> -->
                 <th width="16%">Sesi</th>
-                <th width="15%">Keterangan Password</th>
+                <th width="15%">Kata Sandi</th>
             </tr>
         </thead>
         <tbody>
@@ -99,8 +99,8 @@
     </table>
 
     <div class="note">
-        Catatan: Demi keamanan, password asli tidak dapat ditampilkan karena tersimpan dalam bentuk hash/enkripsi.
-        Jika guru lupa password, gunakan fitur lupa password atau ubah password melalui menu profil masing-masing.
+        Kata sandi tidak ditampilkan supaya akun tetap aman.
+        Guru yang lupa bisa membuat yang baru lewat Lupa kata sandi di halaman masuk.
     </div>
 
 </body>

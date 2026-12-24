@@ -78,7 +78,7 @@ class SelfFaceEnrollmentTest extends TestCase
             ->assertJsonPath('retry_after', 60)
             ->assertJsonPath(
                 'message',
-                'Percobaan pendaftaran wajah dilakukan terlalu sering. Tunggu 60 detik lalu coba kembali.',
+                'Sudah terlalu sering mencoba daftar wajah. Tunggu 60 detik, lalu coba lagi.',
             );
     }
 
@@ -89,9 +89,9 @@ class SelfFaceEnrollmentTest extends TestCase
         $this->actingAs($user)
             ->get(route('profile.edit'))
             ->assertOk()
-            ->assertSee('Wajah Absensi')
-            ->assertSee('active liveness')
-            ->assertSee('Mulai Liveness')
+            ->assertSee('Wajah untuk absen')
+            ->assertSee('Ikuti empat arahan')
+            ->assertSee('Mulai daftarkan wajah')
             ->assertSee('liveness_challenge_id', false)
             ->assertDontSee('face_image', false);
     }
@@ -121,7 +121,7 @@ class SelfFaceEnrollmentTest extends TestCase
         Http::fake();
         $this->actingAs($user)
             ->post(route('profile.face-enrollment.store'), $this->livenessPayload($user, $teacher, \App\Models\BiometricLivenessChallenge::PURPOSE_ENROLLMENT))
-            ->assertSessionHasErrors(['liveness_frames' => 'Template wajah sudah dikunci. Hubungi super admin untuk mereset data wajah sebelum mendaftar ulang.']);
+            ->assertSessionHasErrors(['liveness_frames' => 'Wajah Anda sudah terdaftar. Kalau mau diganti, minta admin sekolah menghapus yang lama dulu.']);
 
         Http::assertSentCount(1);
         $this->assertSame(0, $enrollment->fresh()->recapture_count);

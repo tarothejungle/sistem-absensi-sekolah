@@ -34,7 +34,7 @@ class PayrollGenerationService
                 ->first();
 
             if ($period?->status === 'final') {
-                throw new DomainException('Periode payroll sudah final. Super admin harus membukanya kembali sebelum generate ulang.');
+                throw new DomainException('Gaji bulan itu sudah dikunci. Minta super admin membuka kuncinya dulu kalau mau dihitung ulang.');
             }
 
             $period ??= new PayrollPeriod(['tahun' => $year, 'bulan' => $month]);
@@ -76,7 +76,7 @@ class PayrollGenerationService
         $items = [];
 
         foreach ($teachers as $teacher) {
-            $salary = $teacher->salary ?: $this->ensureTeacherSalary($teacher);
+            $salary = $teacher->salary ?: TeacherSalary::ensureFor($teacher);
             $items[$teacher->id] = PayrollItem::create([
                 'payroll_period_id' => $period->id,
                 'teacher_id' => $teacher->id,
@@ -86,7 +86,7 @@ class PayrollGenerationService
                 'gaji_bersih' => $salary->gaji_pokok,
                 'jumlah_absen_diganti' => 0,
                 'jumlah_mengganti' => 0,
-                'catatan' => 'Tidak hadir: 0x; Mengganti: 0x',
+                'catatan' => '0x tidak hadir, 0x mengganti',
             ]);
         }
 
@@ -116,7 +116,7 @@ class PayrollGenerationService
                 continue;
             }
 
-            $salary = $mainTeacher->salary ?: $this->ensureTeacherSalary($mainTeacher);
+            $salary = $mainTeacher->salary ?: TeacherSalary::ensureFor($mainTeacher);
             $deduction = round((float) $salary->potongan_per_absen, 2);
             $shares = $this->splitAmount($deduction, $approvedInfals->count());
             $dates = $this->effectiveLeaveDates($mainTeacher, $leave, $start, $end);
@@ -131,7 +131,7 @@ class PayrollGenerationService
                     'tanggal_event' => $date->toDateString(),
                     'tipe' => 'potongan_absen',
                     'nominal' => $deduction,
-                    'keterangan' => 'Potongan '.str_replace('_', ' ', $leave->jenis_pengajuan).' karena digantikan oleh '.$replacementNames.'.',
+                    'keterangan' => ucfirst(str_replace('_', ' ', $leave->jenis_pengajuan)).', digantikan '.$replacementNames.'.',
                 ]);
 
                 foreach ($approvedInfals as $index => $infalTeacher) {
@@ -144,7 +144,7 @@ class PayrollGenerationService
                         'tanggal_event' => $date->toDateString(),
                         'tipe' => 'tambahan_infal',
                         'nominal' => $share,
-                        'keterangan' => 'Tambahan infal menggantikan '.($mainTeacher->nama_lengkap ?? 'Guru').'.',
+                        'keterangan' => 'Menggantikan '.($mainTeacher->nama_lengkap ?? 'Guru').'.',
                     ]);
                 }
             }
@@ -156,6 +156,14 @@ class PayrollGenerationService
         $groups = Attendance::with(['teacher.salary', 'attendanceSession'])
             ->where('status_kehadiran', 'alfa')
             ->whereBetween('tanggal', [$start->toDateString(), $end->toDateString()])
+            // Hari yang tertutup izin sehari penuh bukan alfa; potongannya hanya lewat applyApprovedLeaves().
+            ->whereNotExists(fn ($query) => $query->selectRaw('1')
+                ->from('leave_requests')
+                ->whereColumn('leave_requests.teacher_id', 'attendances.teacher_id')
+                ->where('status_pengajuan', 'disetujui')
+                ->where('is_sementara', false)
+                ->whereColumn('tanggal_mulai', '<=', 'attendances.tanggal')
+                ->whereColumn('tanggal_selesai', '>=', 'attendances.tanggal'))
             ->orderBy('tanggal')
             ->get()
             ->groupBy(fn (Attendance $attendance) => $attendance->teacher_id.'|'.$attendance->tanggal->toDateString());
@@ -167,7 +175,7 @@ class PayrollGenerationService
                 continue;
             }
 
-            $salary = $teacher->salary ?: $this->ensureTeacherSalary($teacher);
+            $salary = $teacher->salary ?: TeacherSalary::ensureFor($teacher);
             $deduction = round((float) $salary->potongan_per_absen, 2);
             $item = $items[$teacher->id];
             $sessionNames = $group->pluck('attendanceSession.nama_sesi')->filter()->unique()->implode(', ');
@@ -178,7 +186,7 @@ class PayrollGenerationService
                 'tanggal_event' => $attendance->tanggal->toDateString(),
                 'tipe' => 'potongan_absen',
                 'nominal' => $deduction,
-                'keterangan' => 'Potongan alfa/tidak hadir'.($sessionNames ? '. Sesi terlewat: '.$sessionNames : '').'. Dana masuk kas sekolah.',
+                'keterangan' => 'Alfa'.($sessionNames ? ' di '.$sessionNames : '').'. Potongannya masuk kas sekolah.',
             ]);
         }
     }
@@ -215,25 +223,8 @@ class PayrollGenerationService
             $item->refresh();
             $item->update([
                 'gaji_bersih' => (float) $item->gaji_pokok - (float) $item->potongan_absen + (float) $item->tambahan_infal,
-                'catatan' => 'Tidak hadir: '.$item->jumlah_absen_diganti.'x; Mengganti: '.$item->jumlah_mengganti.'x',
+                'catatan' => $item->jumlah_absen_diganti.'x tidak hadir, '.$item->jumlah_mengganti.'x mengganti',
             ]);
         }
-    }
-
-    private function ensureTeacherSalary(Teacher $teacher): TeacherSalary
-    {
-        return TeacherSalary::firstOrCreate(
-            ['teacher_id' => $teacher->id],
-            [
-                'gaji_pokok' => 0,
-                'potongan_per_absen' => $this->defaultDeduction(0),
-                'keterangan' => 'Nilai awal otomatis; dapat diubah bendahara.',
-            ],
-        );
-    }
-
-    private function defaultDeduction(float $baseSalary): float
-    {
-        return $baseSalary >= 1000000 ? 30000 : 20000;
     }
 }

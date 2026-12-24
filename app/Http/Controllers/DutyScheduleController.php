@@ -34,7 +34,7 @@ class DutyScheduleController extends Controller
         $dutySchedule->teachers()->sync($teacherIds);
         $dutySchedule->attendanceSessions()->sync($sessionIds);
 
-        return back()->with('success', 'Jadwal piket berhasil ditambahkan.');
+        return back()->with('success', 'Piket sudah ditambahkan.');
     }
 
     public function update(Request $request, DutySchedule $dutySchedule)
@@ -48,7 +48,7 @@ class DutyScheduleController extends Controller
         $dutySchedule->teachers()->sync($teacherIds);
         $dutySchedule->attendanceSessions()->sync($sessionIds);
 
-        return back()->with('success', 'Jadwal piket berhasil diperbarui.');
+        return back()->with('success', 'Piket sudah disimpan.');
     }
 
     public function toggle(DutySchedule $dutySchedule)
@@ -57,14 +57,14 @@ class DutyScheduleController extends Controller
             'status' => $dutySchedule->status === 'aktif' ? 'nonaktif' : 'aktif',
         ]);
 
-        return back()->with('success', 'Status jadwal piket berhasil diubah.');
+        return back()->with('success', ($dutySchedule->nama_piket ?: 'Piket').($dutySchedule->status === 'aktif' ? ' diaktifkan.' : ' dinonaktifkan.'));
     }
 
     public function destroy(DutySchedule $dutySchedule)
     {
         $dutySchedule->delete();
 
-        return back()->with('success', 'Jadwal piket berhasil dihapus.');
+        return back()->with('success', 'Piket sudah dihapus.');
     }
 
     private function validatedData(Request $request, ?DutySchedule $dutySchedule = null): array
@@ -96,7 +96,7 @@ class DutyScheduleController extends Controller
                         ->exists();
 
                     if (! $hasAttendanceAccess) {
-                        $fail('Petugas piket harus merupakan guru/karyawan aktif yang memiliki akses absensi.');
+                        $fail('Petugas piket harus guru atau staf yang akunnya masih aktif.');
                     }
                 },
             ],

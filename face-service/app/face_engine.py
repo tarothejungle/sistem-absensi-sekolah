@@ -149,7 +149,7 @@ class FaceEngine:
         observations: list[FaceObservation],
     ) -> np.ndarray:
         if len(frames) != 4 or len(observations) != 4:
-            raise FaceEngineError("liveness_frame_count", "Liveness membutuhkan tepat empat frame.")
+            raise FaceEngineError("liveness_frame_count", "Gerakannya belum lengkap. Ulangi dari awal.")
 
         steps = [step for step, _ in frames]
         valid_sequences = [
@@ -157,12 +157,12 @@ class FaceEngine:
             ["center", "turn_right", "turn_left", "center"],
         ]
         if steps not in valid_sequences:
-            raise FaceEngineError("liveness_action_order", "Urutan gerakan liveness tidak valid.")
+            raise FaceEngineError("liveness_action_order", "Urutan gerakannya belum benar. Ulangi dari awal.")
 
         for index in range(1, len(observations)):
             hash_distance = int(np.count_nonzero(observations[index - 1].image_hash != observations[index].image_hash))
             if hash_distance < self.settings.liveness_min_hash_distance:
-                raise FaceEngineError("liveness_frame_reused", "Frame liveness terdeteksi berulang.")
+                raise FaceEngineError("liveness_frame_reused", "Gerakannya belum terbaca. Ulangi dari awal.")
 
         first_center_embedding = observations[0].embedding
         final_center_embedding = observations[-1].embedding
@@ -183,7 +183,7 @@ class FaceEngine:
             )
             raise FaceEngineError(
                 "liveness_identity_changed",
-                "Wajah pada langkah akhir tidak konsisten dengan langkah awal.",
+                "Wajah di langkah akhir berbeda dengan langkah awal. Ulangi dari awal.",
             )
 
         if any(
@@ -197,7 +197,7 @@ class FaceEngine:
             )
             raise FaceEngineError(
                 "liveness_identity_changed",
-                "Wajah tidak konsisten selama gerakan liveness.",
+                "Wajah kurang jelas selama menoleh. Ulangi pelan-pelan.",
             )
 
         yaws = [observation.yaw for observation in observations]
@@ -208,14 +208,14 @@ class FaceEngine:
             self._log_pose_rejection("liveness_center_pose", steps, yaws, center_reference)
             raise FaceEngineError(
                 "liveness_center_pose",
-                "Hadapkan wajah lurus ke kamera pada langkah awal dan akhir.",
+                "Lihat lurus ke kamera di langkah awal dan akhir.",
             )
 
         if abs(center_yaws[0] - center_yaws[1]) > self.settings.liveness_center_max_delta_degrees:
             self._log_pose_rejection("liveness_center_inconsistent", steps, yaws, center_reference)
             raise FaceEngineError(
                 "liveness_center_pose",
-                "Kembalikan wajah ke posisi lurus seperti pada langkah pertama.",
+                "Lihat lurus lagi seperti di langkah pertama.",
             )
 
         for step, observation in zip(steps, observations):
@@ -224,19 +224,19 @@ class FaceEngine:
                 and observation.yaw > center_reference - self.settings.liveness_turn_min_yaw_degrees
             ):
                 self._log_pose_rejection("liveness_turn_left", steps, yaws, center_reference)
-                raise FaceEngineError("liveness_turn_left", "Gerakan menoleh ke kiri belum terdeteksi.")
+                raise FaceEngineError("liveness_turn_left", "Gerakan ke kiri belum terbaca. Menoleh sedikit lebih jauh.")
             if (
                 step == "turn_right"
                 and observation.yaw < center_reference + self.settings.liveness_turn_min_yaw_degrees
             ):
                 self._log_pose_rejection("liveness_turn_right", steps, yaws, center_reference)
-                raise FaceEngineError("liveness_turn_right", "Gerakan menoleh ke kanan belum terdeteksi.")
+                raise FaceEngineError("liveness_turn_right", "Gerakan ke kanan belum terbaca. Menoleh sedikit lebih jauh.")
 
         center_embeddings = np.stack([observations[0].embedding, observations[-1].embedding])
         averaged = np.mean(center_embeddings, axis=0).astype(np.float32)
         norm = float(np.linalg.norm(averaged))
         if norm == 0 or not np.isfinite(averaged).all():
-            raise FaceEngineError("invalid_embedding", "Template liveness tidak valid.")
+            raise FaceEngineError("invalid_embedding", "Wajah belum terbaca. Ulangi dari awal.")
 
         return averaged / norm
 
@@ -294,9 +294,9 @@ class FaceEngine:
         faces = self.analysis.get(image)
 
         if len(faces) == 0:
-            raise FaceEngineError("face_not_found", "Wajah tidak terdeteksi.", 0)
+            raise FaceEngineError("face_not_found", "Wajah belum terlihat di kamera.", 0)
         if len(faces) > 1:
-            raise FaceEngineError("multiple_faces", "Terdeteksi lebih dari satu wajah.", len(faces))
+            raise FaceEngineError("multiple_faces", "Ada lebih dari satu wajah. Pastikan hanya Anda yang terlihat.", len(faces))
 
         face = faces[0]
         yaw = self._assert_face_quality(face, image, require_frontal)
@@ -308,7 +308,7 @@ class FaceEngine:
         if not np.isfinite(detection_score) or detection_score < self.settings.min_detection_score:
             raise FaceEngineError(
                 "face_low_quality",
-                "Wajah belum terlihat cukup jelas oleh kamera.",
+                "Wajah belum terlihat jelas. Dekatkan ke kamera, lalu coba lagi.",
                 1,
             )
 
@@ -316,7 +316,7 @@ class FaceEngine:
         if not np.isfinite(embedding_norm) or embedding_norm < self.settings.min_embedding_norm:
             raise FaceEngineError(
                 "face_low_quality",
-                "Model belum memperoleh detail identitas wajah yang cukup jelas.",
+                "Wajah belum terlihat jelas. Cari tempat yang lebih terang, lalu coba lagi.",
                 1,
             )
 
@@ -333,7 +333,7 @@ class FaceEngine:
         if require_frontal and abs(yaw) > self.settings.attendance_max_yaw_degrees:
             raise FaceEngineError(
                 "face_pose_invalid",
-                "Hadapkan wajah lurus ke kamera saat melakukan absensi.",
+                "Lihat lurus ke kamera.",
                 1,
             )
 
@@ -342,9 +342,9 @@ class FaceEngine:
     def _face_bbox(self, face: Any) -> np.ndarray:
         bbox = np.asarray(getattr(face, "bbox", None), dtype=np.float64)
         if bbox.shape != (4,) or not np.isfinite(bbox).all():
-            raise FaceEngineError("face_low_quality", "Area wajah tidak dapat dianalisis.", 1)
+            raise FaceEngineError("face_low_quality", "Wajah belum terbaca. Coba lagi.", 1)
         if bbox[2] <= bbox[0] or bbox[3] <= bbox[1]:
-            raise FaceEngineError("face_low_quality", "Area wajah tidak valid.", 1)
+            raise FaceEngineError("face_low_quality", "Wajah belum terbaca. Coba lagi.", 1)
         return bbox
 
     def _assert_face_inside_frame(self, bbox: np.ndarray, image: np.ndarray) -> None:
@@ -355,7 +355,7 @@ class FaceEngine:
         if x1 < margin_x or y1 < margin_y or x2 > width - margin_x or y2 > height - margin_y:
             raise FaceEngineError(
                 "face_partial",
-                "Pastikan seluruh wajah terlihat dan tidak terpotong batas kamera.",
+                "Wajah terpotong. Geser sampai seluruh wajah masuk ke gambar.",
                 1,
             )
 
@@ -364,7 +364,7 @@ class FaceEngine:
         if keypoints.shape != (5, 2) or not np.isfinite(keypoints).all():
             raise FaceEngineError(
                 "face_visibility_low",
-                "Bagian penting wajah belum terlihat lengkap.",
+                "Pastikan mata, hidung, dan mulut terlihat.",
                 1,
             )
 
@@ -375,7 +375,7 @@ class FaceEngine:
         ):
             raise FaceEngineError(
                 "face_partial",
-                "Pastikan mata, hidung, dan mulut terlihat di dalam kamera.",
+                "Pastikan mata, hidung, dan mulut terlihat.",
                 1,
             )
         return keypoints
@@ -417,7 +417,7 @@ class FaceEngine:
         if roll > roll_limit:
             raise FaceEngineError(
                 "face_pose_invalid",
-                "Tegakkan kepala dan hadapkan wajah ke kamera.",
+                "Tegakkan kepala, lalu lihat lurus ke kamera.",
                 1,
             )
 
@@ -426,7 +426,7 @@ class FaceEngine:
             if abs(float(nose[0]) - eye_center_x) > eye_distance * 0.34:
                 raise FaceEngineError(
                     "face_pose_invalid",
-                    "Hadapkan wajah lurus ke kamera saat melakukan absensi.",
+                    "Lihat lurus ke kamera.",
                     1,
                 )
 
@@ -438,7 +438,7 @@ class FaceEngine:
         y2 = min(height, int(np.ceil(bbox[3])))
         crop = image[y1:y2, x1:x2]
         if crop.size == 0:
-            raise FaceEngineError("face_low_quality", "Area wajah tidak dapat dibaca.", 1)
+            raise FaceEngineError("face_low_quality", "Wajah belum terbaca. Coba lagi.", 1)
         return crop
 
     def _assert_crop_quality(self, crop: np.ndarray) -> None:
@@ -450,20 +450,20 @@ class FaceEngine:
         if brightness < self.settings.min_brightness or dark_ratio > self.settings.max_dark_pixel_ratio:
             raise FaceEngineError(
                 "face_too_dark",
-                "Wajah terlalu gelap. Cari pencahayaan dari arah depan.",
+                "Wajah terlalu gelap. Cari cahaya dari depan.",
                 1,
             )
         if brightness > self.settings.max_brightness or bright_ratio > self.settings.max_bright_pixel_ratio:
             raise FaceEngineError(
                 "face_overexposed",
-                "Wajah terlalu terang. Hindari cahaya kuat tepat di belakang atau depan kamera.",
+                "Wajah terlalu terang. Jauhi lampu atau sinar yang terlalu kuat.",
                 1,
             )
 
         if float(np.std(grayscale)) < self.settings.min_contrast:
             raise FaceEngineError(
                 "face_low_quality",
-                "Detail wajah belum terlihat jelas. Perbaiki pencahayaan lalu coba lagi.",
+                "Wajah belum terlihat jelas. Cari tempat yang lebih terang, lalu coba lagi.",
                 1,
             )
 
@@ -477,7 +477,7 @@ class FaceEngine:
         ):
             raise FaceEngineError(
                 "face_blurry",
-                "Foto wajah buram. Tahan perangkat dan wajah tetap stabil.",
+                "Gambarnya buram. Pegang HP dengan tenang dan jangan bergerak dulu.",
                 1,
             )
 
@@ -495,7 +495,7 @@ class FaceEngine:
         if landmarks.shape != (106, 2) or not np.isfinite(landmarks).all():
             raise FaceEngineError(
                 "face_visibility_low",
-                "Model tidak dapat memastikan seluruh bagian wajah terlihat.",
+                "Belum semua bagian wajah terlihat. Coba lagi.",
                 1,
             )
 
@@ -520,7 +520,7 @@ class FaceEngine:
         if inlier_ratio < self.settings.min_landmark_inlier_ratio:
             raise FaceEngineError(
                 "face_partial",
-                "Seluruh bentuk wajah harus terlihat dan tidak terpotong.",
+                "Wajah terpotong. Geser sampai seluruh wajah masuk ke gambar.",
                 1,
             )
 
@@ -532,7 +532,7 @@ class FaceEngine:
         if x_span < 0.54 or y_span < 0.58 or hull_ratio < 0.28:
             raise FaceEngineError(
                 "face_partial",
-                "Seluruh sisi wajah, mata, hidung, dan mulut harus terlihat.",
+                "Pastikan mata, hidung, dan mulut terlihat.",
                 1,
             )
 
@@ -555,7 +555,7 @@ class FaceEngine:
         if edge_support < self.settings.min_landmark_edge_support:
             raise FaceEngineError(
                 "face_visibility_low",
-                "Kontur wajah tidak terlihat cukup jelas. Jangan menutupi wajah.",
+                "Sebagian wajah tertutup. Lepas dulu yang menutupinya.",
                 1,
             )
 
@@ -571,7 +571,7 @@ class FaceEngine:
         if visibility_score < self.settings.min_visibility_score:
             raise FaceEngineError(
                 "face_visibility_low",
-                "Wajah belum terlihat lengkap dan jelas. Lepaskan benda yang menutupi wajah.",
+                "Sebagian wajah tertutup. Lepas dulu yang menutupinya.",
                 1,
             )
 
@@ -602,7 +602,7 @@ class FaceEngine:
             y2 = min(image_height, center_y + half_height + 1)
             patch = image[y1:y2, x1:x2]
             if patch.size == 0:
-                raise FaceEngineError("face_occluded", "Bagian penting wajah tidak terlihat.", 1)
+                raise FaceEngineError("face_occluded", "Sebagian wajah tertutup. Lepas dulu yang menutupinya.", 1)
 
             grayscale = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
             contrast = float(np.std(grayscale))
@@ -630,7 +630,7 @@ class FaceEngine:
         frame_area = image.shape[0] * image.shape[1]
         face_area = max(0.0, float(x2 - x1)) * max(0.0, float(y2 - y1))
         if frame_area <= 0 or face_area / frame_area < self.settings.min_face_area_ratio:
-            raise FaceEngineError("face_too_small", "Wajah terlalu jauh dari kamera.", 1)
+            raise FaceEngineError("face_too_small", "Wajah terlalu jauh. Dekatkan ke kamera.", 1)
 
     def _normalized_embedding(self, face: Any) -> np.ndarray:
         embedding = np.asarray(face.normed_embedding, dtype=np.float32)
@@ -649,7 +649,7 @@ class FaceEngine:
     def _estimate_yaw(self, face: Any, image: np.ndarray) -> float:
         keypoints = np.asarray(getattr(face, "kps", None), dtype=np.float64)
         if keypoints.shape != (5, 2) or not np.isfinite(keypoints).all():
-            raise FaceEngineError("liveness_landmarks_missing", "Landmark wajah untuk liveness tidak tersedia.")
+            raise FaceEngineError("liveness_landmarks_missing", "Wajah belum terbaca. Ulangi dari awal.")
 
         model_points = np.asarray([
             [-30.0, 35.0, 30.0],
@@ -672,7 +672,7 @@ class FaceEngine:
             flags=cv2.SOLVEPNP_EPNP,
         )
         if not success:
-            raise FaceEngineError("liveness_pose_unavailable", "Pose wajah tidak dapat dihitung.")
+            raise FaceEngineError("liveness_pose_unavailable", "Arah wajah belum terbaca. Ulangi dari awal.")
 
         rotation_matrix, _ = cv2.Rodrigues(rotation_vector)
         camera_facing_rotation = rotation_matrix @ np.diag([1.0, -1.0, -1.0])
@@ -681,7 +681,7 @@ class FaceEngine:
             camera_facing_rotation[2, 2],
         )))
         if not np.isfinite(yaw):
-            raise FaceEngineError("liveness_pose_unavailable", "Pose wajah tidak valid.")
+            raise FaceEngineError("liveness_pose_unavailable", "Arah wajah belum terbaca. Ulangi dari awal.")
 
         return yaw
 
@@ -693,18 +693,18 @@ class FaceEngine:
     def _decode_image(self, image_data: str) -> np.ndarray:
         match = DATA_URL_PATTERN.match(image_data)
         if not match:
-            raise FaceEngineError("invalid_image", "Format gambar tidak didukung.")
+            raise FaceEngineError("invalid_image", "Gambar dari kamera tidak terbaca. Coba lagi.")
 
         try:
             binary = base64.b64decode(image_data[match.end():], validate=True)
         except (binascii.Error, ValueError) as error:
-            raise FaceEngineError("invalid_image", "Data gambar tidak valid.") from error
+            raise FaceEngineError("invalid_image", "Gambar dari kamera tidak terbaca. Coba lagi.") from error
 
         if not binary or len(binary) > self.settings.max_image_bytes:
-            raise FaceEngineError("invalid_image", "Ukuran gambar tidak valid atau melebihi batas.")
+            raise FaceEngineError("invalid_image", "Gambar dari kamera terlalu besar atau tidak terbaca. Coba lagi.")
 
         image = cv2.imdecode(np.frombuffer(binary, dtype=np.uint8), cv2.IMREAD_COLOR)
         if image is None or image.size == 0:
-            raise FaceEngineError("invalid_image", "Gambar tidak dapat dibaca.")
+            raise FaceEngineError("invalid_image", "Gambar dari kamera tidak terbaca. Coba lagi.")
 
         return image

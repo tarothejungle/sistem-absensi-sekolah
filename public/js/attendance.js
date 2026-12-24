@@ -1,7 +1,11 @@
+const ATTENDANCE_ASSET_REVISION = 'attendance-v14';
+
 document.addEventListener('DOMContentLoaded', async function () {
     const videos = document.querySelectorAll('.attendance-video');
     const forms = document.querySelectorAll('.absensi-form');
     const options = window.attendanceFaceOptions || {};
+    // Tanpa statusUrl berarti pengenal wajah dimatikan: cukup lokasi dan foto muka.
+    const faceCheck = Boolean(options.statusUrl);
     const maxAttempts = Number(options.maxAttempts || 3);
     const attempts = new Map();
     const countableFailures = new Set([
@@ -10,51 +14,46 @@ document.addEventListener('DOMContentLoaded', async function () {
         'face_overexposed', 'face_low_quality', 'face_occluded',
         'face_visibility_low', 'invalid_image', 'invalid_embedding', 'model_mismatch',
     ]);
-    const SPINNER = '<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span> ';
+    const SPINNER = '<span class="spin" aria-hidden="true"></span> ';
     const readiness = document.getElementById('biometric-readiness');
     const serviceBadge = document.getElementById('biometric-service-badge');
     const readinessMessage = document.getElementById('biometric-readiness-message');
-    const modelVersion = document.getElementById('biometric-model-version');
     const retryButton = document.getElementById('biometric-status-retry');
-    let biometricReady = false;
+    let biometricReady = !faceCheck;
     let cameraReady = videos.length === 0;
     let cameraStream = null;
+    let policyMismatch = false;
 
-    function notify(message, title, type) {
-        if (typeof window.showAppToast === 'function') {
-            window.showAppToast(type || 'danger', message, title || 'Absensi');
-        } else {
-            alert(message);
+    function syncPolicy(payload) {
+        const serverRelease = payload?.release_version;
+        policyMismatch = window.attendanceFaceOptions?.assetRevision !== ATTENDANCE_ASSET_REVISION
+            || (typeof serverRelease === 'string' && serverRelease !== '' && options.releaseVersion
+                && serverRelease !== options.releaseVersion);
+        if (policyMismatch && readinessMessage) {
+            readinessMessage.textContent = 'Aplikasinya baru diperbarui. Muat ulang halaman dulu sebelum absen.';
         }
     }
 
+    function notify(message, type) {
+        window.showAppToast(type || 'danger', message);
+    }
+
     function setReadinessState(payload) {
+        syncPolicy(payload);
         if (!readiness) return;
         const service = payload?.service || {};
-        const enrollment = payload?.enrollment || {};
-        biometricReady = payload?.ready === true && service.ready === true;
+        biometricReady = !policyMismatch && payload?.ready === true && service.ready === true;
         readiness.classList.toggle('is-ready', biometricReady);
         readiness.classList.toggle('is-error', !biometricReady && service.state !== 'starting');
 
-        if (serviceBadge) {
-            const labels = {
-                ready: 'FastAPI + face match siap',
-                starting: 'Model memuat',
-                unavailable: 'FastAPI offline',
-                misconfigured: 'Konfigurasi belum siap',
-                model_mismatch: 'Model tidak cocok',
-                quality_unavailable: 'Quality gate belum siap',
-            };
-            serviceBadge.textContent = labels[service.state] || 'Status tidak diketahui';
-            serviceBadge.className = 'badge ' + (biometricReady ? 'bg-success' : service.state === 'starting' ? 'bg-warning text-dark' : 'bg-danger');
+        const starting = service.state === 'starting';
+        if (serviceBadge) serviceBadge.textContent = starting ? 'Pengenal wajah sedang disiapkan' : 'Pengenal wajah belum siap';
+        if (readinessMessage && !policyMismatch) {
+            readinessMessage.textContent = starting
+                ? 'Biasanya tidak sampai satu menit. Coba lagi sebentar.'
+                : 'Anda belum bisa absen. Coba lagi, atau hubungi admin sekolah kalau tetap tidak bisa.';
         }
-        if (readinessMessage) readinessMessage.textContent = payload?.message || service.message || 'Status biometrik belum tersedia.';
-        if (modelVersion) {
-            const version = service.model_version || 'belum terbaca';
-            modelVersion.textContent = enrollment.compatible
-                ? 'Template kompatibel. Model aktif: ' + version + '. Face match siap untuk absensi.'
-                : 'Model aktif: ' + version + '. Enrollment dengan liveness diperlukan sebelum absensi.';
-        }
+        if (retryButton) retryButton.hidden = biometricReady;
         syncButtons();
     }
 
@@ -73,7 +72,7 @@ document.addEventListener('DOMContentLoaded', async function () {
             const response = await fetch(options.statusUrl, { headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' });
             setReadinessState(await response.json());
         } catch (error) {
-            setReadinessState({ ready: false, message: 'Status FastAPI tidak dapat dimuat. Coba cek ulang.', service: { ready: false, state: 'unavailable', message: error.message }, enrollment: { compatible: false } });
+            setReadinessState({ ready: false, message: 'Pengenal wajah belum bisa dicek.', service: { ready: false, state: 'unavailable', message: error.message }, enrollment: { compatible: false } });
         } finally {
             if (retryButton) { retryButton.disabled = false; retryButton.removeAttribute('aria-busy'); }
         }
@@ -82,12 +81,22 @@ document.addEventListener('DOMContentLoaded', async function () {
     async function startCamera() {
         if (videos.length === 0) { syncButtons(); return; }
         try {
-            cameraStream = await window.BiometricLiveness.startCamera(videos[0]);
-            videos.forEach(function (video) { window.BiometricLiveness.attachStream(video, cameraStream); });
+            if (!navigator.mediaDevices?.getUserMedia) throw new Error('Browser ini tidak bisa membuka kamera. Coba pakai browser lain.');
+            cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+            videos[0].srcObject = cameraStream;
+            videos[0].muted = true;
+            videos[0].playsInline = true;
+            await videos[0].play();
+            videos.forEach(function (video) {
+                video.srcObject = cameraStream;
+                video.muted = true;
+                video.playsInline = true;
+                video.play().catch(function () {});
+            });
             cameraReady = true;
             syncButtons();
         } catch (error) {
-            notify(error.message || 'Kamera tidak dapat diakses.', 'Kamera Bermasalah');
+            notify(window.errorText(error, 'Kamera belum bisa dibuka. Muat ulang halaman, lalu coba lagi.'));
         }
     }
 
@@ -96,30 +105,58 @@ document.addEventListener('DOMContentLoaded', async function () {
     function withWatchdog(promise, milliseconds) { let timer = null; const watchdog = new Promise(function (_, reject) { timer = window.setTimeout(function () { const error = new Error('watchdog-timeout'); error.code = 3; reject(error); }, milliseconds); }); return Promise.race([promise, watchdog]).finally(function () { window.clearTimeout(timer); }); }
 
     async function getLocation() {
-        if (!navigator.geolocation) throw new Error('Perangkat/browser tidak mendukung GPS. Absensi membutuhkan lokasi.');
+        if (!navigator.geolocation) throw new Error('Browser ini tidak bisa membaca lokasi. Coba pakai browser lain.');
         try { return await withWatchdog(requestPosition({ enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }), 18000); } catch (error) {
-            if (isPermissionDenied(error)) throw new Error('Izin lokasi ditolak. Aktifkan izin lokasi untuk situs ini lalu coba lagi.');
+            if (isPermissionDenied(error)) throw new Error('Lokasi belum diizinkan. Izinkan lokasi untuk situs ini, lalu coba lagi.');
             try { return await withWatchdog(requestPosition({ enableHighAccuracy: false, timeout: 12000, maximumAge: 30000 }), 15000); } catch (fallbackError) {
-                if (isPermissionDenied(fallbackError)) throw new Error('Izin lokasi ditolak. Aktifkan izin lokasi untuk situs ini lalu coba lagi.');
-                throw new Error('Lokasi GPS tidak terbaca. Pastikan Location aktif dan berada di area terbuka.');
+                if (isPermissionDenied(fallbackError)) throw new Error('Lokasi belum diizinkan. Izinkan lokasi untuk situs ini, lalu coba lagi.');
+                throw new Error('Lokasi Anda belum terbaca. Nyalakan GPS, pindah ke tempat terbuka, lalu coba lagi.');
             }
         }
     }
 
-    function showOverlay(sessionId, className) { const overlay = document.getElementById('overlay-' + sessionId); if (overlay) { overlay.style.display = 'flex'; overlay.className = 'face-scan-overlay ' + (className || ''); } }
+    function showOverlay(sessionId, className) { const overlay = document.getElementById('overlay-' + sessionId); if (overlay) { overlay.style.display = 'grid'; overlay.className = 'face-scan-overlay ' + (className || ''); } }
     function hideOverlay(sessionId) { const overlay = document.getElementById('overlay-' + sessionId); if (overlay) { overlay.style.display = 'none'; overlay.className = 'face-scan-overlay'; } }
     function setOverlayStatus(sessionId, text) { const label = document.getElementById('overlay-' + sessionId)?.querySelector('.scan-status-label'); if (label) label.textContent = text; }
-    function setStep(sessionId, step, state) { const card = document.getElementById('video-' + sessionId)?.closest('.card'); card?.querySelectorAll('[data-biometric-step]').forEach(function (item) { item.classList.toggle('is-active', item.dataset.biometricStep === step && state === 'active'); item.classList.toggle('is-complete', item.dataset.biometricStep === step && state === 'complete'); item.classList.toggle('is-error', item.dataset.biometricStep === step && state === 'error'); }); }
+    function setStep(sessionId, step, state) {
+        const card = document.getElementById('video-' + sessionId)?.closest('.card');
+        const items = Array.from(card?.querySelectorAll('[data-biometric-step]') || []);
+        const current = items.findIndex(function (item) { return item.dataset.biometricStep === step; });
+        items.forEach(function (item, index) {
+            if (index < current) return;
+            item.className = index === current ? 'is-' + state : '';
+            item.toggleAttribute('aria-current', index === current && state === 'active');
+        });
+    }
+    function captureFrame(video, canvas) {
+        if (!video.videoWidth || !video.videoHeight) throw new Error('Kamera belum siap. Tunggu sampai gambarnya muncul.');
+        const scale = Math.min(1, 640 / video.videoWidth);
+        canvas.width = Math.round(video.videoWidth * scale);
+        canvas.height = Math.round(video.videoHeight * scale);
+        canvas.getContext('2d', { alpha: false }).drawImage(video, 0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL('image/jpeg', 0.78);
+    }
 
-    async function submitAttendance(form, sessionId, location, biometricPayload) {
+    async function captureFace(form, sessionId) {
+        const video = document.getElementById('video-' + sessionId);
+        const canvas = document.getElementById('canvas-' + sessionId);
+        if (!faceCheck) return { face_image: captureFrame(video, canvas) };
+        const liveness = await window.BiometricLiveness.run({
+            purpose: form.dataset.action, sessionId: sessionId, video: video, canvas: canvas,
+            onStatus: function (message) { setOverlayStatus(sessionId, message); },
+        });
+        const fields = { liveness_challenge_id: liveness.challengeId };
+        liveness.frames.forEach(function (frame, index) { fields['liveness_frames[' + index + ']'] = frame; });
+        return fields;
+    }
+
+    async function submitAttendance(form, sessionId, location, face) {
         const data = new FormData(form);
         data.set('latitude', location.lat); data.set('longitude', location.lng); data.set('accuracy', location.accuracy ?? '');
-        if (biometricPayload.faceImage) data.set('face_image', biometricPayload.faceImage);
-        if (biometricPayload.challengeId) data.set('liveness_challenge_id', biometricPayload.challengeId);
-        (biometricPayload.frames || []).forEach(function (frame) { data.append('liveness_frames[]', frame); });
+        Object.entries(face).forEach(function (field) { data.set(field[0], field[1]); });
         const response = await fetch(form.action, { method: 'POST', body: data, credentials: 'same-origin', headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' } });
         const payload = await response.json().catch(function () { return {}; });
-        if (!response.ok || payload.ok !== true) { const error = new Error(payload.message || 'Verifikasi biometrik gagal.'); error.code = payload.code || 'attendance_failed'; error.stage = payload.stage || 'verify'; error.retryable = payload.retryable === true; throw error; }
+        if (!response.ok || payload.ok !== true) { const error = new Error(payload.message || 'Absen belum tersimpan. Coba lagi.'); error.code = payload.code || 'attendance_failed'; error.stage = payload.stage || 'verify'; error.retryable = payload.retryable === true; throw error; }
         setStep(sessionId, 'verify', 'complete'); setStep(sessionId, 'save', 'complete');
         return payload;
     }
@@ -132,33 +169,26 @@ document.addEventListener('DOMContentLoaded', async function () {
             const attemptKey = form.action + ':' + sessionId;
             const currentAttempts = attempts.get(attemptKey) || 0;
             if (!sessionId || button?.dataset.processing === 'true' || currentAttempts >= maxAttempts) return;
-            if (!biometricReady) { await checkBiometricStatus(); if (!biometricReady) { notify('Verifikasi biometrik belum siap.', 'Biometrik Belum Siap'); return; } }
+            if (policyMismatch) {
+                notify('Aplikasinya baru diperbarui. Muat ulang halaman dulu sebelum absen.');
+                return;
+            }
+            if (!biometricReady) { await checkBiometricStatus(); if (!biometricReady) { notify('Pengenal wajah belum siap. Coba lagi sebentar.'); return; } }
             const originalText = button.innerHTML;
             button.dataset.processing = 'true'; button.disabled = true; button.setAttribute('aria-busy', 'true');
             try {
-                setStep(sessionId, 'gps', 'active'); button.innerHTML = SPINNER + 'Mengambil lokasi...'; showOverlay(sessionId); setOverlayStatus(sessionId, 'Mengambil lokasi GPS...');
+                setStep(sessionId, 'gps', 'active'); button.innerHTML = SPINNER + 'Mengecek lokasi...'; showOverlay(sessionId); setOverlayStatus(sessionId, 'Mengecek lokasi...');
                 const location = await getLocation(); setStep(sessionId, 'gps', 'complete');
-                let biometricPayload;
-                if (options.livenessRequired) {
-                    setStep(sessionId, 'liveness', 'active'); button.innerHTML = SPINNER + 'Memeriksa liveness...'; showOverlay(sessionId, 'scanning');
-                    const liveness = await window.BiometricLiveness.run({
-                        video: document.getElementById('video-' + sessionId),
-                        canvas: document.getElementById('canvas-' + sessionId),
-                        purpose: form.dataset.action,
-                        sessionId: sessionId,
-                        onStatus: function (message) { setOverlayStatus(sessionId, message); },
-                    });
-                    setStep(sessionId, 'liveness', 'complete');
-                    biometricPayload = { challengeId: liveness.challengeId, frames: liveness.frames };
-                } else {
-                    biometricPayload = { faceImage: window.BiometricLiveness.captureFrame(document.getElementById('video-' + sessionId), document.getElementById('canvas-' + sessionId)) };
-                }
-                setStep(sessionId, 'verify', 'active'); button.innerHTML = SPINNER + 'Memverifikasi wajah...'; setOverlayStatus(sessionId, 'Mencocokkan wajah terdaftar...');
-                await submitAttendance(form, sessionId, location, biometricPayload); showOverlay(sessionId, 'success'); setOverlayStatus(sessionId, 'Biometrik berhasil. Absensi tersimpan.'); notify('Wajah terverifikasi dan absensi telah disimpan.', 'Biometrik Terverifikasi', 'success'); window.setTimeout(function () { window.location.reload(); }, 900);
+                setStep(sessionId, 'verify', 'active');
+                if (faceCheck) { button.innerHTML = SPINNER + 'Ikuti arahan di kamera'; setOverlayStatus(sessionId, 'Menyiapkan arahan...'); }
+                const face = await captureFace(form, sessionId);
+                const progress = faceCheck ? 'Mencocokkan wajah...' : 'Menyimpan absen...';
+                button.innerHTML = SPINNER + progress; setOverlayStatus(sessionId, progress);
+                const payload = await submitAttendance(form, sessionId, location, face); showOverlay(sessionId, 'success'); setOverlayStatus(sessionId, 'Absen tersimpan'); notify(payload.message || 'Absen Anda tersimpan.', 'success'); window.setTimeout(function () { window.location.reload(); }, 900);
             } catch (error) {
-                const countAttempt = countableFailures.has(error.code); const failedAttempts = countAttempt ? currentAttempts + 1 : currentAttempts; if (countAttempt) attempts.set(attemptKey, failedAttempts);
-                setStep(sessionId, error.stage === 'gps' ? 'gps' : 'verify', 'error'); showOverlay(sessionId, 'error'); setOverlayStatus(sessionId, error.message || 'Face match gagal.'); notify(error.message || 'Face match gagal.', 'Verifikasi Biometrik Gagal');
-                if (failedAttempts >= maxAttempts) { button.disabled = true; notify('Batas percobaan verifikasi wajah tercapai. Hubungi admin untuk bantuan.', 'Batas Percobaan Tercapai'); } else { button.disabled = false; }
+                const countAttempt = faceCheck && countableFailures.has(error.code); const failedAttempts = countAttempt ? currentAttempts + 1 : currentAttempts; if (countAttempt) attempts.set(attemptKey, failedAttempts);
+                setStep(sessionId, error.stage === 'gps' ? 'gps' : 'verify', 'error'); showOverlay(sessionId, 'error'); setOverlayStatus(sessionId, 'Belum berhasil'); notify(window.errorText(error, 'Absen belum tersimpan. Coba lagi.'));
+                if (failedAttempts >= maxAttempts) { button.disabled = true; notify('Wajah belum cocok setelah beberapa kali dicoba. Hubungi admin sekolah.'); } else { button.disabled = false; }
             } finally { delete button.dataset.processing; button.removeAttribute('aria-busy'); if (!button.disabled) button.innerHTML = originalText; window.setTimeout(function () { hideOverlay(sessionId); }, 1800); }
         });
     });
@@ -166,7 +196,8 @@ document.addEventListener('DOMContentLoaded', async function () {
     if (retryButton) retryButton.addEventListener('click', checkBiometricStatus);
     window.addEventListener('online', syncButtons);
     window.addEventListener('offline', syncButtons);
+    if (faceCheck) window.BiometricLiveness.loadModels().catch(function () {});
     await Promise.all([checkBiometricStatus(), startCamera()]);
     syncButtons();
-    window.addEventListener('beforeunload', function () { window.BiometricLiveness.stopCamera(cameraStream); });
+    window.addEventListener('beforeunload', function () { cameraStream?.getTracks?.().forEach(function (track) { track.stop(); }); });
 });

@@ -5,7 +5,6 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
-use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class LeaveRequest extends Model
 {
@@ -49,37 +48,6 @@ class LeaveRequest extends Model
         return $this->belongsTo(User::class, 'approved_by');
     }
 
-    public function graceAttendances(): HasMany
-    {
-        return $this->hasMany(Attendance::class, 'temporary_leave_request_id');
-    }
-
-    /**
-     * Status infal agregat dari semua guru pengganti.
-     * - 'disetujui' bila minimal satu menyetujui
-     * - 'ditolak'   bila semua menolak
-     * - 'pending'   bila masih ada yang pending
-     * - null        bila tidak ada guru pengganti
-     */
-    public function statusInfalAgregat(): ?string
-    {
-        $infal = $this->infalTeachers;
-
-        if ($infal->isEmpty()) {
-            return null;
-        }
-
-        if ($infal->contains(fn ($teacher) => $teacher->pivot->status_infal === 'disetujui')) {
-            return 'disetujui';
-        }
-
-        if ($infal->every(fn ($teacher) => $teacher->pivot->status_infal === 'ditolak')) {
-            return 'ditolak';
-        }
-
-        return 'pending';
-    }
-
     public function tanggalLabel(): string
     {
         if (! $this->tanggal_mulai || ! $this->tanggal_selesai) {
@@ -91,6 +59,10 @@ class LeaveRequest extends Model
                 .$this->formatTime($this->jam_mulai)
                 .' - '
                 .$this->formatTime($this->jam_selesai);
+        }
+
+        if ($this->tanggal_mulai->isSameDay($this->tanggal_selesai)) {
+            return $this->tanggal_mulai->format('d/m/Y');
         }
 
         return $this->tanggal_mulai->format('d/m/Y').' - '.$this->tanggal_selesai->format('d/m/Y');

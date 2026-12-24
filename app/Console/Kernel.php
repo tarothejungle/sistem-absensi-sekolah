@@ -2,6 +2,7 @@
 
 namespace App\Console;
 
+use App\Services\AttendanceCorrectionService;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Console\Kernel as ConsoleKernel;
 
@@ -23,6 +24,11 @@ class Kernel extends ConsoleKernel
             ->dailyAt('23:55')
             ->withoutOverlapping();
 
+        $schedule->call(fn (AttendanceCorrectionService $corrections) => $corrections->reconcile())
+            ->name('attendance-corrections:reconcile')
+            ->everyFifteenMinutes()
+            ->withoutOverlapping();
+
         $schedule->command('attendance:prune-photos')
             ->dailyAt('02:15')
             ->withoutOverlapping();
@@ -41,7 +47,8 @@ class Kernel extends ConsoleKernel
 
         $schedule->command('notifications:send-attendance-reminders')
             ->everyFiveMinutes()
-            ->withoutOverlapping();
+            ->withoutOverlapping()
+            ->onOneServer();
     }
 
     /**
@@ -50,7 +57,5 @@ class Kernel extends ConsoleKernel
     protected function commands(): void
     {
         $this->load(__DIR__.'/Commands');
-
-        require base_path('routes/console.php');
     }
 }

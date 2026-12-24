@@ -5,7 +5,6 @@ namespace App\Services;
 use App\Models\Attendance;
 use App\Models\AttendanceSession;
 use App\Models\DutySchedule;
-use App\Models\HolidaySetting;
 use App\Models\LeaveRequest;
 use App\Models\Teacher;
 use App\Models\User;
@@ -19,21 +18,24 @@ class DailyAttendanceStatusService
         private readonly TemporaryLeaveAttendancePolicy $temporaryLeavePolicy,
         private readonly WorkScheduleResolver $scheduleResolver,
         private readonly AttendanceWindowService $windowService,
+        private readonly SystemMaintenance $maintenance,
     ) {}
 
     public function syncForDate($date = null): Collection
     {
         $targetDate = $this->parseDate($date);
         $todayString = $targetDate->toDateString();
-        $hari = $this->hariFromDate($targetDate);
 
-        $teachers = $this->expectedTeachersForDate($targetDate);
+        // Selama maintenance tidak ada yang bisa absen, jadi status otomatis menunggu.
+        if (! $this->maintenance->current()) {
+            $teachers = $this->expectedTeachersForDate($targetDate);
 
-        foreach ($teachers as $teacher) {
-            $this->syncTeacherForDate($teacher, $targetDate);
+            foreach ($teachers as $teacher) {
+                $this->syncTeacherForDate($teacher, $targetDate);
+            }
+
+            $this->removeUnexpectedSystemAttendances($targetDate, $teachers);
         }
-
-        $this->removeUnexpectedSystemAttendances($targetDate, $teachers);
 
         return Attendance::with(['teacher.user', 'attendanceSession'])
             ->whereDate('tanggal', $todayString)
@@ -53,7 +55,6 @@ class DailyAttendanceStatusService
     {
         $targetDate = $this->parseDate($date);
         $todayString = $targetDate->toDateString();
-        $hari = $this->hariFromDate($targetDate);
         $teacher->loadMissing(['schedules.attendanceSession']);
         $existingRows = Attendance::with(['attendanceSession', 'schedule'])
             ->where('teacher_id', $teacher->id)
@@ -62,7 +63,7 @@ class DailyAttendanceStatusService
         $approvedLeave = $this->approvedFullDayLeaveForTeacherDate($teacher, $targetDate);
         $sessions = $this->activeSessions($teacher, $targetDate);
 
-        $this->markIncompleteAttendances($existingRows, $teacher, $targetDate, $hari);
+        $this->markIncompleteAttendances($existingRows, $teacher, $targetDate);
 
         if ($sessions->isEmpty()) {
             return $existingRows;
@@ -94,8 +95,12 @@ class DailyAttendanceStatusService
             $attendance = $existingRows->firstWhere('attendance_session_id', $session?->id);
 
             if ($attendance?->check_in_time) {
-                $this->markIncompleteAttendances(collect([$attendance]), $teacher, $targetDate, $hari);
+                $this->markIncompleteAttendances(collect([$attendance]), $teacher, $targetDate);
 
+                continue;
+            }
+
+            if ($attendance?->isCorrected()) {
                 continue;
             }
 
@@ -119,10 +124,9 @@ class DailyAttendanceStatusService
     public function expectedTeachersForDate($date = null): Collection
     {
         $targetDate = $this->parseDate($date);
-        $hari = $this->hariFromDate($targetDate);
         $dutyTeachers = $this->activeDutyTeachersForDate($targetDate);
 
-        if ($this->isActiveHoliday($targetDate)) {
+        if ($this->scheduleResolver->isHoliday($targetDate)) {
             return $dutyTeachers;
         }
 
@@ -173,19 +177,22 @@ class DailyAttendanceStatusService
                 $sessionIds = $this->activeSessions($teacher, $targetDate)->pluck('id');
 
                 if ($sessionIds->isNotEmpty()) {
-                    return $sessionIds->contains(function ($sessionId) use ($teacherAttendances, $excusedStatuses) {
+                    $missingSessionIds = $sessionIds->filter(function ($sessionId) use ($teacherAttendances, $excusedStatuses) {
                         $attendance = $teacherAttendances->firstWhere('attendance_session_id', $sessionId);
 
                         if (! $attendance) {
                             return true;
                         }
 
-                        if (in_array($attendance->status_kehadiran, $excusedStatuses, true)) {
+                        if ($attendance->isCorrected() || in_array($attendance->status_kehadiran, $excusedStatuses, true)) {
                             return false;
                         }
 
                         return is_null($attendance->check_in_time);
                     });
+                    $teacher->setAttribute('missing_session_ids', $missingSessionIds->values()->all());
+
+                    return $missingSessionIds->isNotEmpty();
                 }
 
                 if ($teacherAttendances->isEmpty()) {
@@ -199,13 +206,6 @@ class DailyAttendanceStatusService
                 return ! $teacherAttendances->contains(function (Attendance $attendance) use ($excusedStatuses) {
                     return in_array($attendance->status_kehadiran, $excusedStatuses, true);
                 });
-            })
-            ->map(function (Teacher $teacher) use ($attendancesByTeacher) {
-                $attendance = $attendancesByTeacher->get($teacher->id, collect())->first();
-
-                $teacher->setAttribute('missing_attendance_status', $attendance?->status_kehadiran);
-
-                return $teacher;
             })
             ->values();
     }
@@ -234,15 +234,15 @@ class DailyAttendanceStatusService
         $approvedFullDayLeave = $this->approvedFullDayLeaveForTeacherDate($teacher, $date);
 
         if ($approvedFullDayLeave) {
-            return 'Karena pengajuan '.$this->leaveStatusLabel($approvedFullDayLeave->jenis_pengajuan)
-                .' Anda sudah disetujui. Kewajiban absen hari ini otomatis digugurkan.';
+            return 'Pengajuan '.$this->leaveStatusLabel($approvedFullDayLeave->jenis_pengajuan)
+                .' Anda sudah disetujui, jadi hari ini tidak perlu absen.';
         }
 
         $targetDate = Carbon::parse($date, 'Asia/Jakarta');
-        $isOnDuty = $this->isTeacherOnActiveDuty($teacher, $date);
+        $isOnDuty = $this->scheduleResolver->isOnDuty($teacher, $date);
 
-        if ($this->isActiveHoliday($targetDate) && ! $isOnDuty) {
-            return 'Hari ini ditetapkan sebagai hari libur. Absensi hanya dibuka untuk guru/karyawan yang masuk jadwal piket aktif.';
+        if ($this->scheduleResolver->isHoliday($targetDate) && ! $isOnDuty) {
+            return 'Hari ini libur. Yang perlu absen hanya petugas piket.';
         }
 
         $hasSessionsToday ??= $schedule !== null;
@@ -252,7 +252,7 @@ class DailyAttendanceStatusService
         }
 
         if ($hasAnyActiveSchedule && ! $hasSessionsToday && ! $isOnDuty) {
-            return 'Hari ini belum termasuk jadwal absensi untuk akun Anda. Silakan hubungi admin apabila jadwal mengajar belum sesuai.';
+            return 'Hari ini Anda tidak punya jadwal absen. Kalau seharusnya ada, hubungi admin sekolah.';
         }
 
         return null;
@@ -261,17 +261,12 @@ class DailyAttendanceStatusService
     private function leaveStatusLabel(?string $status): string
     {
         return match ($status) {
-            'sakit' => 'sakit',
+            'sakit' => 'izin sakit',
             'izin' => 'izin',
             'cuti' => 'cuti',
             'tugas_luar' => 'tugas luar',
-            default => 'izin/cuti',
+            default => 'izin',
         };
-    }
-
-    private function isTeacherOnActiveDuty(Teacher $teacher, string $date): bool
-    {
-        return $this->scheduleResolver->isOnDuty($teacher, $date);
     }
 
     private function activeDutyTeachersForDate(Carbon $targetDate): Collection
@@ -293,13 +288,6 @@ class DailyAttendanceStatusService
             })
             ->sortBy('nama_lengkap')
             ->values();
-    }
-
-    private function isActiveHoliday(Carbon $targetDate): bool
-    {
-        return HolidaySetting::active()
-            ->whereDate('tanggal', $targetDate->toDateString())
-            ->exists();
     }
 
     private function removeUnexpectedSystemAttendances(Carbon $targetDate, Collection $expectedTeachers): void
@@ -387,10 +375,16 @@ class DailyAttendanceStatusService
             $cutoff = Carbon::parse($targetDate->toDateString().' 23:59:59', 'Asia/Jakarta');
         }
 
-        return $now->gt($cutoff);
+        // Jadwal yang baru dibuat setelah batas check-in tidak berlaku surut.
+        if ($schedule?->created_at?->gt($cutoff)) {
+            return false;
+        }
+
+        return $now->gt($cutoff)
+            && ! $this->maintenance->needsReview($teacher->id, $targetDate->toDateString(), $session?->id, 'check_in', $cutoff);
     }
 
-    private function markIncompleteAttendances(Collection $attendances, Teacher $teacher, Carbon $targetDate, string $hari): void
+    private function markIncompleteAttendances(Collection $attendances, Teacher $teacher, Carbon $targetDate): void
     {
         foreach ($attendances as $attendance) {
             if (! $attendance->check_in_time || $attendance->check_out_time) {
@@ -405,7 +399,8 @@ class DailyAttendanceStatusService
             $schedule = $attendance->schedule
                 ?: ($session ? $this->scheduleResolver->scheduleForSession($teacher, $session, $targetDate) : null);
 
-            if (! $this->shouldMarkIncomplete($targetDate, $session, $schedule)) {
+            if (! $this->shouldMarkIncomplete($targetDate, $session, $schedule)
+                || $this->maintenance->needsReview($teacher->id, $targetDate->toDateString(), $session?->id, 'check_out', $this->checkoutCutoffAt($targetDate, $session, $schedule))) {
                 continue;
             }
 
@@ -466,20 +461,5 @@ class DailyAttendanceStatusService
         return $date
             ? Carbon::parse($date, 'Asia/Jakarta')->startOfDay()
             : now('Asia/Jakarta')->startOfDay();
-    }
-
-    private function hariFromDate(Carbon $date): string
-    {
-        $dayMap = [
-            'monday' => 'senin',
-            'tuesday' => 'selasa',
-            'wednesday' => 'rabu',
-            'thursday' => 'kamis',
-            'friday' => 'jumat',
-            'saturday' => 'sabtu',
-            'sunday' => 'minggu',
-        ];
-
-        return $dayMap[strtolower($date->englishDayOfWeek)] ?? 'senin';
     }
 }

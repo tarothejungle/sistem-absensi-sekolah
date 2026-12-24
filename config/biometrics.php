@@ -1,7 +1,10 @@
 <?php
 
 return [
-    'liveness_required' => env('FACE_LIVENESS_REQUIRED', false),
+    'release_version' => env('APP_RELEASE_VERSION', 'dev'),
+    // true: wajah dicocokkan dan ada arahan gerakan (liveness) setiap absen.
+    // false: cukup lokasi dan foto muka, layanan pengenal wajah tidak dipakai.
+    'verification_enabled' => (bool) env('FACE_VERIFICATION_ENABLED', true),
     'liveness_method' => 'active_head_pose_v1',
     'challenge_ttl_seconds' => (int) env('FACE_LIVENESS_CHALLENGE_TTL_SECONDS', 90),
     'audit_retention_days' => (int) env('FACE_LIVENESS_AUDIT_RETENTION_DAYS', 90),

@@ -13,14 +13,14 @@
         const overlayStatus = document.getElementById('face-enrollment-overlay-status');
         const challengeInput = document.getElementById('liveness-challenge-id');
         const statusUrl = form.dataset.statusUrl;
-        const spinner = '<span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>';
+        const spinner = '<span class="spin" aria-hidden="true"></span>';
         let serviceReady = false;
         let processing = false;
         let stream = null;
 
         function setStatus(message, type) {
             status.textContent = message;
-            status.className = 'alert mt-3 mb-3 alert-' + (type || 'secondary');
+            status.className = 'note ' + ({ success: 'ok', danger: 'bad' }[type] || '');
         }
 
         function showOverlay(message, state) {
@@ -37,7 +37,7 @@
         }
 
         async function checkService() {
-            setStatus('Memeriksa FastAPI, InsightFace, dan active liveness...', 'secondary');
+            setStatus('Menyiapkan pengenal wajah.', 'secondary');
             try {
                 const response = await fetch(statusUrl, {
                     credentials: 'same-origin',
@@ -50,19 +50,16 @@
                     && service.liveness_ready === true
                     && service.liveness_method === 'active_head_pose_v1';
                 if (!serviceReady) {
-                    const message = service.ready === true && service.liveness_ready !== true
-                        ? 'FastAPI siap untuk face match, tetapi active liveness enrollment belum siap.'
-                        : payload.message || service.message || 'Layanan liveness belum siap. Coba lagi setelah FastAPI siap.';
-                    setStatus(message, 'danger');
+                    setStatus('Pengenal wajah belum siap. Tunggu sebentar, lalu muat ulang halaman. Kalau tetap tidak bisa, hubungi admin sekolah.', 'danger');
                     updateButton();
                     return false;
                 }
-                setStatus('FastAPI, InsightFace, dan active liveness siap. Ikuti instruksi gerakan kepala untuk melanjutkan.', 'success');
+                setStatus('Siap. Tekan tombol di bawah, lalu ikuti arahannya.', 'success');
                 updateButton();
                 return true;
             } catch (error) {
                 serviceReady = false;
-                setStatus('FastAPI tidak dapat dihubungi. Pastikan container face-api berjalan lalu coba cek ulang.', 'danger');
+                setStatus('Pengenal wajah belum bisa dihubungi. Cek koneksi internet, lalu muat ulang halaman.', 'danger');
                 updateButton();
                 return false;
             }
@@ -73,7 +70,7 @@
                 stream = await window.BiometricLiveness.startCamera(video);
                 updateButton();
             } catch (error) {
-                setStatus(error.message || 'Kamera tidak dapat diakses. Izinkan kamera untuk melanjutkan.', 'danger');
+                setStatus(window.errorText(error, 'Kamera belum bisa dibuka. Muat ulang halaman, lalu coba lagi.'), 'danger');
             }
         }
 
@@ -91,7 +88,7 @@
             });
             const payload = await response.json().catch(function () { return {}; });
             if (!response.ok || payload.ok !== true) {
-                throw new Error(payload.message || 'Enrollment liveness gagal diproses.');
+                throw new Error(payload.message || 'Wajah belum tersimpan. Coba lagi.');
             }
             return payload;
         }
@@ -109,8 +106,8 @@
             captureButton.setAttribute('aria-busy', 'true');
             challengeInput.value = '';
             try {
-                captureButton.innerHTML = spinner + ' Menjalankan liveness...';
-                showOverlay('Menyiapkan challenge liveness...', 'scanning');
+                captureButton.innerHTML = spinner + ' Ikuti arahan di layar';
+                showOverlay('Menyiapkan arahan...', 'scanning');
                 const liveness = await window.BiometricLiveness.run({
                     purpose: 'enrollment',
                     video: video,
@@ -120,20 +117,20 @@
                     },
                 });
                 challengeInput.value = liveness.challengeId;
-                captureButton.innerHTML = spinner + ' Membuat template...';
-                showOverlay('FastAPI memvalidasi liveness dan membuat template wajah...', 'scanning');
+                captureButton.innerHTML = spinner + ' Menyimpan';
+                showOverlay('Menyimpan wajah...', 'scanning');
                 const payload = await submitEnrollment(liveness);
                 liveness.frames.length = 0;
-                showOverlay('Liveness berhasil. Template wajah telah dikunci.', 'success');
-                setStatus(payload.message || 'Wajah berhasil didaftarkan dan siap dipakai untuk absensi.', 'success');
+                showOverlay('Wajah tersimpan.', 'success');
+                setStatus(payload.message || 'Wajah Anda sudah terdaftar. Sekarang Anda bisa absen.', 'success');
                 window.setTimeout(function () { window.location.reload(); }, 900);
             } catch (error) {
-                showOverlay(error.message || 'Liveness gagal.', 'error');
-                setStatus(error.message || 'Enrollment liveness gagal. Mulai ulang challenge untuk mencoba lagi.', 'danger');
+                showOverlay(window.errorText(error, 'Belum berhasil.'), 'error');
+                setStatus(window.errorText(error, 'Belum berhasil. Coba lagi.'), 'danger');
                 challengeInput.value = '';
                 processing = false;
                 captureButton.removeAttribute('aria-busy');
-                captureButton.innerHTML = '<i class="bi bi-person-bounding-box me-1"></i> Mulai Liveness';
+                captureButton.textContent = 'Mulai daftarkan wajah';
                 updateButton();
                 window.setTimeout(hideOverlay, 1800);
             }

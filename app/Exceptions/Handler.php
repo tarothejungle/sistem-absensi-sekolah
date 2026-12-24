@@ -3,6 +3,7 @@
 namespace App\Exceptions;
 
 use Illuminate\Foundation\Exceptions\Handler as ExceptionHandler;
+use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cookie;
@@ -47,7 +48,7 @@ class Handler extends ExceptionHandler
             $loginUrl = route('login', ['expired' => 1]);
             $response = $request->expectsJson()
                 ? response()->json([
-                    'message' => 'Sesi Anda telah berakhir. Silakan login kembali.',
+                    'message' => 'Anda keluar otomatis karena aplikasi lama tidak dipakai. Silakan masuk lagi.',
                     'redirect' => $loginUrl,
                 ], 419)
                 : response()->view('errors.419', compact('loginUrl'), 419);
@@ -63,6 +64,19 @@ class Handler extends ExceptionHandler
             $response->headers->set('Cache-Control', 'no-store, private');
 
             return $response;
+        });
+
+        // Pembatas bawaan (login, lupa kata sandi) berpesan bahasa Inggris; pembatas bernama sudah punya pesan sendiri.
+        $this->renderable(function (ThrottleRequestsException $exception, Request $request) {
+            if ($request->is('api/*') || $exception->getMessage() !== 'Too Many Attempts.') {
+                return null;
+            }
+
+            $message = 'Sudah terlalu sering dicoba. Tunggu satu menit, lalu coba lagi.';
+
+            return $request->expectsJson()
+                ? response()->json(['message' => $message], 429, $exception->getHeaders())
+                : response()->view('errors.4xx', compact('exception', 'message'), 429, $exception->getHeaders());
         });
 
         $this->reportable(function (Throwable $e) {

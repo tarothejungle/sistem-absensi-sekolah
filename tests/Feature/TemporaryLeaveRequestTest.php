@@ -90,15 +90,9 @@ class TemporaryLeaveRequestTest extends TestCase
         $response->assertOk();
         $html = $response->getContent();
 
-        $this->assertMatchesRegularExpression(
-            '/<div class="ui-form-section d-none" data-leave-infal-section>.*?<h5 class="ui-form-section-title">Guru Pengganti<\/h5>/s',
-            $html
-        );
-        $this->assertMatchesRegularExpression(
-            '/<div class="ui-form-section">\s*<div class="ui-form-section-head">.*?<h5 class="ui-form-section-title">Alasan dan Lampiran<\/h5>/s',
-            $html
-        );
-        $this->assertStringNotContainsString('data-leave-full-day-section', $html);
+        $this->assertMatchesRegularExpression('/<fieldset data-full-day disabled\s+hidden\s*>\s*<legend>Guru pengganti/s', $html);
+        $this->assertMatchesRegularExpression('/<fieldset data-temporary\s*>/s', $html);
+        $this->assertMatchesRegularExpression('/<fieldset\s*>\s*<div class="f[^>]*>\s*<label for="alasan"/s', $html);
     }
 
     public function test_temporary_leave_ignores_full_day_fields_and_infals(): void
@@ -242,7 +236,7 @@ class TemporaryLeaveRequestTest extends TestCase
         $response = $this->actingAs($user)->get(route('attendance.index'));
 
         $response->assertOk();
-        $response->assertSee('Kewajiban absen hari ini otomatis digugurkan');
+        $response->assertSee('sudah disetujui, jadi hari ini tidak perlu absen');
         $response->assertViewHas('sessions', fn ($sessions) => $sessions->isEmpty());
 
         $this->actingAs($user)

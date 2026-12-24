@@ -4,25 +4,68 @@
     const config = window.pwaConfig || {};
     const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
     const onlineClass = 'pwa-is-offline';
+    const permissionBanner = document.querySelector('[data-pwa-permission-banner]');
+    const permissionBannerStorageKey = 'pwa_permission_help_dismissed';
     let deferredInstallPrompt = null;
+    let permissionBannerDismissed = false;
+    let lastSubscriptionSyncAt = 0;
+
+    try {
+        permissionBannerDismissed = window.sessionStorage.getItem(permissionBannerStorageKey) === 'true';
+    } catch (_) {
+        // Banner remains dismissible when browser storage is unavailable.
+    }
 
     function setOfflineState() {
         document.documentElement.classList.toggle(onlineClass, !navigator.onLine);
         document.querySelectorAll('[data-pwa-online-required]').forEach((element) => {
             element.setAttribute('aria-disabled', navigator.onLine ? 'false' : 'true');
+            if ('disabled' in element) element.disabled = !navigator.onLine;
         });
     }
 
     function notify(message, type) {
         if (typeof window.showAppToast === 'function') {
-            window.showAppToast(type || 'info', message, 'PWA');
+            window.showAppToast(type || 'info', message);
             return;
         }
         if (message) window.setTimeout(() => window.alert(message), 0);
     }
 
+    function syncPermissionBanner(forceOpen = false) {
+        if (!permissionBanner || !config.pushEnabled || !config.subscribeUrl || !('Notification' in window)) return;
+
+        if (forceOpen) {
+            permissionBannerDismissed = false;
+            try {
+                window.sessionStorage.removeItem(permissionBannerStorageKey);
+            } catch (_) {
+                // In-memory state still opens banner.
+            }
+        }
+        permissionBanner.hidden = Notification.permission !== 'denied' || permissionBannerDismissed;
+    }
+
+    permissionBanner?.querySelector('[data-pwa-permission-close]')?.addEventListener('click', () => {
+        permissionBannerDismissed = true;
+        permissionBanner.hidden = true;
+        try {
+            window.sessionStorage.setItem(permissionBannerStorageKey, 'true');
+        } catch (_) {
+            // In-memory state still dismisses banner.
+        }
+    });
+
     function registerServiceWorker() {
-        if (!('serviceWorker' in navigator) || !config.enabled) return;
+        if (!('serviceWorker' in navigator)) return;
+        if (!config.enabled) {
+            navigator.serviceWorker.getRegistrations()
+                .then((registrations) => Promise.all(registrations.map((registration) => registration.unregister())))
+                .then(() => window.caches?.keys())
+                .then((keys) => Promise.all((keys || []).filter((key) => key.startsWith('pwa-')).map((key) => caches.delete(key))))
+                .catch((error) => console.warn('PWA lama gagal dinonaktifkan.', error));
+            return;
+        }
         window.addEventListener('load', () => {
             navigator.serviceWorker.register(config.serviceWorkerUrl || '/sw.js', { scope: '/', updateViaCache: 'none' })
                 .then((registration) => {
@@ -32,7 +75,7 @@
                         if (!worker) return;
                         worker.addEventListener('statechange', () => {
                             if (worker.state === 'installed' && navigator.serviceWorker.controller) {
-                                notify('Versi aplikasi baru tersedia. Muat ulang halaman untuk memperbarui.', 'info');
+                                notify('Ada versi baru. Muat ulang halaman untuk memakainya.', 'info');
                             }
                         });
                     });
@@ -43,54 +86,70 @@
 
     function installPrompt() {
         const buttons = document.querySelectorAll('[data-pwa-install]');
+        if (!buttons.length) return;
+
+        const installedStorageKey = 'pwa_app_installed';
 
         function isStandalone() {
             return window.matchMedia?.('(display-mode: standalone)').matches === true
                 || window.navigator.standalone === true;
         }
 
-        function isIos() {
-            return /iphone|ipad|ipod/i.test(window.navigator.userAgent || '')
-                || (window.navigator.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1);
+        function isInstalled() {
+            if (isStandalone()) return true;
+            try {
+                return window.localStorage.getItem(installedStorageKey) === 'true';
+            } catch (_) {
+                return false;
+            }
         }
 
         function syncInstallButtons() {
-            const installed = isStandalone();
+            const installed = isInstalled();
             buttons.forEach((button) => {
-                button.hidden = installed;
+                button.hidden = !config.enabled || installed || !deferredInstallPrompt;
                 button.dataset.installReady = deferredInstallPrompt ? 'true' : 'false';
-                button.innerHTML = deferredInstallPrompt
-                    ? '<i class="bi bi-download me-2"></i>Instal aplikasi'
-                    : '<i class="bi bi-phone me-2"></i>Cara memasang aplikasi';
-                button.title = deferredInstallPrompt ? 'Instal aplikasi' : 'Lihat cara memasang aplikasi';
+                button.innerHTML = '<i class="bi bi-download" aria-hidden="true"></i>Pasang aplikasi';
+                button.title = 'Pasang aplikasi';
             });
         }
 
         window.addEventListener('beforeinstallprompt', (event) => {
             event.preventDefault();
             deferredInstallPrompt = event;
+            try {
+                window.localStorage.removeItem(installedStorageKey);
+            } catch (_) {
+                // Prompt browser remains authoritative without local storage.
+            }
             syncInstallButtons();
         });
 
         document.addEventListener('click', async (event) => {
             const button = event.target.closest('[data-pwa-install]');
-            if (!button || isStandalone()) return;
-
-            if (!deferredInstallPrompt) {
-                notify(isIos()
-                    ? 'Di Safari, tekan Bagikan lalu pilih Tambahkan ke Layar Utama.'
-                    : 'Buka menu browser lalu pilih Instal aplikasi atau Tambahkan ke layar utama.', 'info');
-                return;
-            }
+            if (!button || isInstalled()) return;
+            if (!deferredInstallPrompt) return;
 
             deferredInstallPrompt.prompt();
-            await deferredInstallPrompt.userChoice;
+            const choice = await deferredInstallPrompt.userChoice;
             deferredInstallPrompt = null;
+            if (choice.outcome === 'accepted') {
+                try {
+                    window.localStorage.setItem(installedStorageKey, 'true');
+                } catch (_) {
+                    // appinstalled or standalone mode still hides installed app menu.
+                }
+            }
             syncInstallButtons();
         });
 
         window.addEventListener('appinstalled', () => {
             deferredInstallPrompt = null;
+            try {
+                window.localStorage.setItem(installedStorageKey, 'true');
+            } catch (_) {
+                // Standalone detection still hides menu inside installed app.
+            }
             syncInstallButtons();
         });
 
@@ -105,8 +164,45 @@
     }
 
     async function currentSubscription() {
-        const registration = await navigator.serviceWorker.ready;
+        const registration = await withTimeout(navigator.serviceWorker.ready, 10000, 'Notifikasi belum siap. Muat ulang halaman, lalu coba lagi.');
         return registration.pushManager.getSubscription();
+    }
+
+    function withTimeout(promise, milliseconds, message) {
+        return Promise.race([
+            promise,
+            new Promise((_, reject) => window.setTimeout(() => reject(new Error(message)), milliseconds)),
+        ]);
+    }
+
+    async function pushRequest(url, options) {
+        const controller = new AbortController();
+        const timeout = window.setTimeout(() => controller.abort(), 10000);
+        const response = await fetch(url, {
+            credentials: 'same-origin',
+            signal: controller.signal,
+            ...options,
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'X-CSRF-TOKEN': csrfToken,
+                'X-Requested-With': 'XMLHttpRequest',
+                ...options.headers,
+            },
+        }).finally(() => window.clearTimeout(timeout));
+
+        if (response.status === 401 || response.status === 419) {
+            throw new Error('Anda sudah keluar. Muat ulang halaman, lalu masuk lagi.');
+        }
+        if (!response.ok) {
+            const body = await response.json().catch(() => ({}));
+            const message = response.status >= 500
+                ? 'Pengaturan notifikasi belum tersimpan. Coba lagi nanti.'
+                : body.message;
+            throw new Error(message || 'Pengaturan notifikasi belum tersimpan. Coba lagi.');
+        }
+
+        return response;
     }
 
     async function syncSubscription(subscription) {
@@ -115,15 +211,8 @@
         const json = subscription.toJSON();
         if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) return false;
 
-        const response = await fetch(config.subscribeUrl, {
+        await pushRequest(config.subscribeUrl, {
             method: 'POST',
-            credentials: 'same-origin',
-            headers: {
-                'Content-Type': 'application/json',
-                'Accept': 'application/json',
-                'X-CSRF-TOKEN': csrfToken,
-                'X-Requested-With': 'XMLHttpRequest',
-            },
             body: JSON.stringify({
                 endpoint: json.endpoint,
                 keys: json.keys,
@@ -132,64 +221,88 @@
             }),
         });
 
-        if (response.status === 401 || response.status === 419) return false;
-        if (!response.ok) {
-            throw new Error((await response.json().catch(() => ({}))).message || 'Subscription push gagal disimpan.');
-        }
-
         return true;
     }
 
     async function subscribePush() {
         if (!config.pushEnabled || !('PushManager' in window) || !('Notification' in window)) {
-            throw new Error('Browser ini belum mendukung push notification.');
+            throw new Error('Browser ini belum bisa menerima notifikasi. Coba pakai browser lain.');
         }
-        if (!config.vapidPublicKey) throw new Error('Kunci push belum dikonfigurasi.');
+        if (!config.vapidPublicKey) throw new Error('Sekolah belum mengaktifkan notifikasi.');
+        if (Notification.permission === 'denied') {
+            syncPermissionBanner(true);
+            throw new Error('Notifikasi diblokir di browser ini. Ikuti petunjuknya untuk membuka lagi.');
+        }
         const permission = await Notification.requestPermission();
-        if (permission !== 'granted') throw new Error('Izin notifikasi tidak diberikan.');
+        if (permission === 'denied') {
+            syncPermissionBanner(true);
+            throw new Error('Notifikasi diblokir di browser ini. Ikuti petunjuknya untuk membuka lagi.');
+        }
+        if (permission !== 'granted') throw new Error('Notifikasi belum diizinkan. Coba lagi, lalu pilih Izinkan.');
 
-        const registration = await navigator.serviceWorker.ready;
-        const subscription = await registration.pushManager.subscribe({
+        const registration = await withTimeout(navigator.serviceWorker.ready, 10000, 'Notifikasi belum siap. Muat ulang halaman, lalu coba lagi.');
+        const existingSubscription = await registration.pushManager.getSubscription();
+        const subscription = existingSubscription || await registration.pushManager.subscribe({
             userVisibleOnly: true,
             applicationServerKey: base64ToUint8Array(config.vapidPublicKey),
         });
-        await syncSubscription(subscription);
+        try {
+            await syncSubscription(subscription);
+        } catch (error) {
+            if (!existingSubscription) await subscription.unsubscribe().catch(() => {});
+            throw error;
+        }
         return subscription;
     }
 
     async function unsubscribePush() {
         const subscription = await currentSubscription();
         if (!subscription) return;
-        await fetch(config.unsubscribeUrl, {
+        if (!config.unsubscribeUrl) throw new Error('Notifikasi belum bisa dimatikan. Muat ulang halaman, lalu coba lagi.');
+        await pushRequest(config.unsubscribeUrl, {
             method: 'DELETE',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': csrfToken, 'X-Requested-With': 'XMLHttpRequest' },
             body: JSON.stringify({ endpoint: subscription.endpoint }),
         });
         await subscription.unsubscribe();
     }
 
     window.pwaBeforeLogout = async function () {
-        if (!config.pushEnabled) return;
+        if (!config.pushEnabled) return null;
         try {
-            await unsubscribePush();
+            const subscription = await currentSubscription();
+            if (!subscription) return null;
+
+            const endpoint = subscription.endpoint;
+            await subscription.unsubscribe();
+            return endpoint;
         } catch (error) {
-            console.warn('Subscription push tidak dapat dihapus saat logout.', error);
+            console.warn('Subscription push browser tidak dapat dicabut saat logout.', error);
+            return null;
         }
     };
 
     function setupPushControls() {
         const buttons = document.querySelectorAll('[data-pwa-push-toggle]');
-        if (!buttons.length || !config.pushEnabled) return;
+        // Tanpa tombol pun langganan tetap disinkronkan di setiap halaman, tombolnya hanya ada di Akun.
+        if (!config.pushEnabled || !config.subscribeUrl) return;
         const sync = async () => {
             const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
             const subscription = supported ? await currentSubscription().catch(() => null) : null;
-            if (subscription) await syncSubscription(subscription).catch((error) => console.warn('Subscription push gagal disinkronkan.', error));
+            if (subscription && Date.now() - lastSubscriptionSyncAt >= 60000) {
+                await syncSubscription(subscription).catch((error) => console.warn('Subscription push gagal disinkronkan.', error));
+                lastSubscriptionSyncAt = Date.now();
+            }
+            syncPermissionBanner();
             buttons.forEach((button) => {
                 button.hidden = !supported;
                 button.dataset.pushSubscribed = subscription ? 'true' : 'false';
-                button.innerHTML = subscription ? '<i class="bi bi-bell-slash me-2"></i>Matikan notifikasi push' : '<i class="bi bi-bell me-2"></i>Aktifkan notifikasi push';
-                button.title = subscription ? 'Matikan notifikasi push' : 'Aktifkan notifikasi push';
+                const denied = supported && Notification.permission === 'denied';
+                button.innerHTML = subscription
+                    ? '<i class="bi bi-bell-slash" aria-hidden="true"></i>Matikan notifikasi di perangkat ini'
+                    : denied
+                        ? '<i class="bi bi-shield-exclamation" aria-hidden="true"></i>Notifikasi diblokir'
+                        : '<i class="bi bi-bell" aria-hidden="true"></i>Nyalakan notifikasi di perangkat ini';
+                button.title = subscription ? 'Matikan notifikasi di perangkat ini' : denied ? 'Lihat cara membuka blokir notifikasi' : 'Nyalakan notifikasi di perangkat ini';
             });
         };
         buttons.forEach((button) => button.addEventListener('click', async () => {
@@ -197,9 +310,9 @@
             try {
                 if (button.dataset.pushSubscribed === 'true') await unsubscribePush();
                 else await subscribePush();
-                notify(button.dataset.pushSubscribed === 'true' ? 'Notifikasi push dimatikan.' : 'Notifikasi push diaktifkan.', 'success');
+                notify(button.dataset.pushSubscribed === 'true' ? 'Notifikasi dimatikan.' : 'Notifikasi dinyalakan.', 'success');
             } catch (error) {
-                notify(error.message || 'Pengaturan notifikasi push gagal.', 'danger');
+                notify(window.errorText(error, 'Pengaturan notifikasi belum tersimpan. Coba lagi.'), 'danger');
             } finally {
                 button.disabled = false;
                 await sync();
@@ -215,6 +328,13 @@
     window.addEventListener('online', setOfflineState);
     window.addEventListener('offline', setOfflineState);
     setOfflineState();
+    document.addEventListener('submit', (event) => {
+        if (!navigator.onLine && event.target.querySelector?.('[data-pwa-online-required]')) {
+            event.preventDefault();
+            notify('Internet terputus. Sambungkan dulu, lalu coba lagi.', 'warning');
+        }
+    });
+    syncPermissionBanner();
     registerServiceWorker();
     installPrompt();
     setupPushControls();

@@ -1,154 +1,60 @@
 @extends('layouts.app')
+@section('title', 'Gaji')
 
 @section('content')
-<style>
-    .payroll-form-grid {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 8px;
-        align-items: end;
-    }
-    .payroll-form-col {
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-    }
-    .payroll-form-col .btn {
-        white-space: nowrap;
-    }
-    @media (max-width: 768px) {
-        .payroll-form-col:nth-child(1) { order: 1; }
-        .payroll-form-col:nth-child(2) { order: 2; }
-        .payroll-form-col:nth-child(3) { order: 3; grid-column: 1 / -1; }
-        .payroll-form-col:nth-child(4) { order: 4; grid-column: 1 / -1; }
-    }
-</style>
-
 @php
+    $rp = fn ($value) => 'Rp '.number_format($value, 0, ',', '.');
     $summary = $summaryPeriod?->items;
-    $totalGajiPokok = $summary ? $summary->sum('gaji_pokok') : 0;
-    $totalPotongan = $summary ? $summary->sum('potongan_absen') : 0;
-    $totalTambahan = $summary ? $summary->sum('tambahan_infal') : 0;
-    $totalBersih = $summary ? $summary->sum('gaji_bersih') : 0;
 @endphp
+<x-page-head title="Gaji" sub="Gaji dipotong kalau alfa, atau kalau izin, sakit, dan cuti digantikan guru lain. Tugas luar tidak dipotong." />
 
-<div class="container-fluid">
-    <div class="ui-page-hero">
-        <div>
-            <h3>Penggajian</h3>
-            <p>Hitung gaji guru otomatis berdasarkan gaji pokok, potongan ketidakhadiran, dan tambahan guru infal.</p>
-        </div>
-    </div>
+<form class="filters" method="POST" action="{{ route('payroll.generate') }}" data-confirm-title="Hitung gaji bulan yang dipilih?" data-confirm-message="Kalau sudah pernah dihitung, hasil lamanya diganti dengan hitungan yang baru." data-confirm-submit="Hitung gaji">
+    @csrf
+    <x-field name="bulan" label="Bulan">
+        <select id="bulan" name="bulan" required>
+            @foreach ($monthNames as $num => $name)
+                <option value="{{ $num }}" @selected((int) $selectedMonth === (int) $num)>{{ $name }}</option>
+            @endforeach
+        </select>
+    </x-field>
+    <x-field name="tahun" type="number" label="Tahun" :value="$selectedYear" min="2020" max="2100" required />
+    <button type="submit" class="btn pri">Hitung gaji</button>
+</form>
 
-    <div class="card border-0 shadow-sm mb-3 ui-filter-card">
-        <div class="card-body">
-            <form
-                method="POST"
-                action="{{ route('payroll.generate') }}"
-                data-confirm-action="true"
-                data-confirm-type="warning"
-                data-confirm-icon="bi-calculator"
-                data-confirm-title="Hitung ulang penggajian?"
-                data-confirm-message="Periode yang sama akan dibuat ulang berdasarkan data izin/cuti dan pengaturan gaji terbaru."
-                data-confirm-submit="Hitung Ulang"
-            >
-                @csrf
-                <div class="payroll-form-grid">
-                    <div class="payroll-form-col">
-                        <label class="form-label fw-semibold mb-0">Bulan</label>
-                        <select name="bulan" class="form-select" required>
-                            @foreach($monthNames as $num => $name)
-                                <option value="{{ $num }}" {{ (int) $selectedMonth === (int) $num ? 'selected' : '' }}>{{ $name }}</option>
-                            @endforeach
-                        </select>
-                    </div>
-                    <div class="payroll-form-col">
-                        <label class="form-label fw-semibold mb-0">Tahun</label>
-                        <input type="number" name="tahun" class="form-control" value="{{ $selectedYear }}" min="2020" max="2100" required>
-                    </div>
-                    <div class="payroll-form-col">
-                        <button type="submit" class="btn btn-success">
-                            <i class="bi bi-calculator-fill me-1"></i> Generate Gaji
-                        </button>
-                    </div>
-                    <div class="payroll-form-col">
-                        <a href="{{ route('payroll.settings') }}" class="btn btn-primary">
-                            <i class="bi bi-gear-fill me-1"></i> Pengaturan Gaji Guru
-                        </a>
-                    </div>
-                </div>
-            </form>
-            <small class="text-muted d-block mt-2">
-                Sistem menghitung potongan dari pengajuan izin/cuti/sakit yang sudah disetujui dan dari status alfa/tidak hadir. Potongan karena guru infal masuk ke tambahan guru pengganti, sedangkan potongan alfa masuk kas sekolah. Tugas luar tidak ikut dipotong.
-            </small>
-        </div>
-    </div>
+@if ($summary)
+    <dl class="sumr">
+        <div class="net"><dt>Total dibayarkan, {{ $summaryPeriod->nama_periode }}</dt><dd>{{ $rp($summary->sum('gaji_bersih')) }}</dd></div>
+        <div><dt>Gaji pokok</dt><dd>{{ $rp($summary->sum('gaji_pokok')) }}</dd></div>
+        <div><dt>Potongan</dt><dd>{{ $rp($summary->sum('potongan_absen')) }}</dd></div>
+        <div><dt>Tambahan pengganti</dt><dd>{{ $rp($summary->sum('tambahan_infal')) }}</dd></div>
+    </dl>
+@endif
 
-    @if($summaryPeriod)
-        <div class="row g-3 mb-3">
-            <div class="col-md-3"><div class="card border-0 shadow-sm"><div class="card-body"><div class="text-muted fw-semibold">Gaji Pokok</div><h4>Rp {{ number_format($totalGajiPokok, 0, ',', '.') }}</h4></div></div></div>
-            <div class="col-md-3"><div class="card border-0 shadow-sm"><div class="card-body"><div class="text-muted fw-semibold">Potongan</div><h4 class="text-danger">Rp {{ number_format($totalPotongan, 0, ',', '.') }}</h4></div></div></div>
-            <div class="col-md-3"><div class="card border-0 shadow-sm"><div class="card-body"><div class="text-muted fw-semibold">Tambahan Infal</div><h4 class="text-success">Rp {{ number_format($totalTambahan, 0, ',', '.') }}</h4></div></div></div>
-            <div class="col-md-3"><div class="card border-0 shadow-sm"><div class="card-body"><div class="text-muted fw-semibold">Total Bersih</div><h4>Rp {{ number_format($totalBersih, 0, ',', '.') }}</h4></div></div></div>
-        </div>
-    @endif
-
-    <div class="card border-0 shadow-sm">
-        <div class="card-body">
-            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-                <h5 class="mb-0 fw-bold">Riwayat Periode Penggajian</h5>
-            </div>
-            <div class="table-responsive-mobile">
-                <table class="table table-bordered table-striped align-middle mb-0">
-                    <thead>
+<section>
+    <h2 class="ph">Bulan yang sudah dihitung</h2>
+    @if ($periods->isEmpty())
+        <x-empty icon="cash-coin" title="Belum ada gaji yang dihitung"><p>Pilih bulan dan tahun, lalu tekan Hitung gaji.</p></x-empty>
+    @else
+        <div class="tw" tabindex="0" role="region" aria-label="Periode gaji">
+            <table>
+                <thead>
+                    <tr><th scope="col">Bulan</th><th scope="col">Guru</th><th scope="col">Dihitung oleh</th><th scope="col">Status</th><th scope="col" class="num">Dibayarkan</th><th scope="col"><span class="sr">Tindakan</span></th></tr>
+                </thead>
+                <tbody>
+                    @foreach ($periods as $period)
                         <tr>
-                            <th>Periode</th>
-                            <th>Rentang Tanggal</th>
-                            <th>Total Guru</th>
-                            <th>Total Gaji Bersih</th>
-                            <th>Dibuat Oleh</th>
-                            <th>Status</th>
-                            <th>Aksi</th>
+                            <th scope="row">{{ $period->nama_periode }}</th>
+                            <td>{{ $period->items()->count() }}</td>
+                            <td>{{ $period->generator->name ?? '-' }}</td>
+                            <td><x-status :value="$period->status" /></td>
+                            <td class="num">{{ $rp($period->items()->sum('gaji_bersih')) }}</td>
+                            <td><span class="acts"><a class="btn sm" href="{{ route('payroll.show', $period) }}">Buka<span class="sr"> {{ $period->nama_periode }}</span></a></span></td>
                         </tr>
-                    </thead>
-                    <tbody>
-                        @forelse($periods as $period)
-                            <tr>
-                                <td class="fw-bold">{{ $period->nama_periode }}</td>
-                                <td>{{ $period->tanggal_mulai->format('d/m/Y') }} - {{ $period->tanggal_selesai->format('d/m/Y') }}</td>
-                                <td>{{ $period->items()->count() }}</td>
-                                <td>Rp {{ number_format($period->items()->sum('gaji_bersih'), 0, ',', '.') }}</td>
-                                <td>{{ $period->generator->name ?? '-' }}</td>
-                                <td>
-                                    <span class="badge {{ $period->status === 'final' ? 'bg-success' : 'bg-warning text-dark' }}">
-                                        {{ $period->status === 'final' ? 'Final' : 'Draft' }}
-                                    </span>
-                                </td>
-                                <td>
-                                    <div class="d-flex gap-1 flex-wrap">
-                                        <a href="{{ route('payroll.show', $period) }}" class="btn btn-primary btn-sm">Detail</a>
-                                        <a href="{{ route('payroll.print', $period) }}" class="btn btn-danger btn-sm" target="_blank">Cetak PDF</a>
-                                    </div>
-                                </td>
-                            </tr>
-                        @empty
-                            <tr>
-                                <td colspan="7">
-                                    <div class="ui-empty-state">
-                                        <i class="bi bi-cash-stack"></i>
-                                        <div class="fw-bold">Belum ada periode penggajian.</div>
-                                    </div>
-                                </td>
-                            </tr>
-                        @endforelse
-                    </tbody>
-                </table>
-            </div>
-
-            <div class="mt-3">
-                {{ $periods->links('pagination::bootstrap-5') }}
-            </div>
+                    @endforeach
+                </tbody>
+            </table>
         </div>
-    </div>
-</div>
+        {{ $periods->links() }}
+    @endif
+</section>
 @endsection

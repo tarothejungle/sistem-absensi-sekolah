@@ -153,7 +153,7 @@ class WorkScheduleManagementTest extends TestCase
         $morning = $this->createSession('Pagi Piket', '07:00:00', '12:00:00');
         $afternoon = $this->createSession('Siang Piket', '13:00:00', '17:00:00');
         $holiday = HolidaySetting::create([
-            'tanggal' => '2026-08-17',
+            'tanggal' => '2037-08-17',
             'nama_libur' => 'Hari Libur Test',
             'status' => 'aktif',
         ]);
@@ -165,7 +165,7 @@ class WorkScheduleManagementTest extends TestCase
         $duty->teachers()->attach($teacher->id);
         $duty->attendanceSessions()->attach($afternoon->id);
 
-        $sessions = app(WorkScheduleResolver::class)->sessionsForDate($teacher, '2026-08-17');
+        $sessions = app(WorkScheduleResolver::class)->sessionsForDate($teacher, '2037-08-17');
 
         $this->assertSame([$afternoon->id], $sessions->pluck('id')->all());
         $this->assertFalse($sessions->contains('id', $morning->id));

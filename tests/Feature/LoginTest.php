@@ -27,20 +27,42 @@ class LoginTest extends TestCase
     {
         $this->get(route('login'))
             ->assertOk()
+            ->assertHeader('Cache-Control', 'max-age=0, must-revalidate, no-store, private')
             ->assertSee('autocomplete="username"', false)
             ->assertSee('autocomplete="current-password"', false)
             ->assertSee('autofocus', false)
             ->assertSee('aria-label="Tampilkan kata sandi"', false)
-            ->assertSee('Selesaikan verifikasi keamanan untuk mengaktifkan tombol masuk.');
+            ->assertSee('window.location.replace(payload.redirect || dashboardUrl);', false)
+            ->assertSee('id="credentialsError"', false)
+            ->assertSee('hidden', false)
+            ->assertSee('css/app.css?v=', false)
+            ->assertSee('Tombol Masuk bisa ditekan setelah pemeriksaan keamanan di atas selesai.');
+    }
+
+    public function test_client_errors_use_the_app_page_in_indonesian(): void
+    {
+        $this->get('/halaman-yang-tidak-ada')->assertNotFound()->assertSee('Halaman tidak ditemukan');
+
+        foreach (range(1, 5) as $attempt) {
+            $this->post(route('login.process'));
+        }
+
+        $this->post(route('login.process'))
+            ->assertStatus(429)
+            ->assertHeader('Retry-After')
+            ->assertSee('Sudah terlalu sering dicoba. Tunggu satu menit, lalu coba lagi.');
+        $this->postJson(route('login.process'))
+            ->assertStatus(429)
+            ->assertJsonPath('message', 'Sudah terlalu sering dicoba. Tunggu satu menit, lalu coba lagi.');
     }
 
     public function test_required_login_fields_return_helpful_inline_messages(): void
     {
         $this->post(route('login.process'))
             ->assertSessionHasErrors([
-                'username' => 'Masukkan username Anda.',
-                'password' => 'Masukkan kata sandi Anda.',
-                'cf-turnstile-response' => 'Silakan selesaikan verifikasi keamanan terlebih dahulu.',
+                'username' => 'Username belum diisi.',
+                'password' => 'Kata sandi belum diisi.',
+                'cf-turnstile-response' => 'Selesaikan dulu pemeriksaan keamanannya.',
             ]);
     }
 
@@ -51,7 +73,7 @@ class LoginTest extends TestCase
         $this->get(route('login'))
             ->assertOk()
             ->assertDontSee('cf-turnstile', false)
-            ->assertDontSee('Selesaikan verifikasi keamanan untuk mengaktifkan tombol masuk.')
+            ->assertDontSee('Tombol Masuk bisa ditekan setelah pemeriksaan keamanan di atas selesai.')
             ->assertDontSee('https://challenges.cloudflare.com/turnstile/v0/api.js', false);
     }
 
@@ -70,6 +92,58 @@ class LoginTest extends TestCase
         $this->assertAuthenticatedAs($user);
     }
 
+    public function test_login_redirects_to_the_intended_notification_url(): void
+    {
+        config()->set('services.turnstile.enabled', false);
+        Http::preventStrayRequests();
+
+        $user = $this->createUser();
+        $target = route('attendance.index');
+
+        $this->withSession(['url.intended' => $target])
+            ->post(route('login.process'), [
+                'username' => $user->username,
+                'password' => 'kata-sandi-aman',
+            ])
+            ->assertRedirect($target);
+
+        $this->assertAuthenticatedAs($user);
+    }
+
+    public function test_json_login_returns_an_internal_redirect_for_history_replacement(): void
+    {
+        config()->set('services.turnstile.enabled', false);
+        Http::preventStrayRequests();
+
+        $user = $this->createUser();
+
+        $this->postJson(route('login.process'), [
+            'username' => $user->username,
+            'password' => 'kata-sandi-aman',
+        ])->assertOk()
+            ->assertJson([
+                'ok' => true,
+                'redirect' => route('dashboard'),
+            ]);
+
+        $this->assertAuthenticatedAs($user);
+    }
+
+    public function test_json_login_rejects_an_external_intended_redirect(): void
+    {
+        config()->set('services.turnstile.enabled', false);
+        Http::preventStrayRequests();
+
+        $user = $this->createUser();
+
+        $this->withSession(['url.intended' => 'https://evil.example/phishing'])
+            ->postJson(route('login.process'), [
+                'username' => $user->username,
+                'password' => 'kata-sandi-aman',
+            ])->assertOk()
+            ->assertJsonPath('redirect', route('dashboard'));
+    }
+
     public function test_invalid_credentials_still_show_the_credentials_message_when_turnstile_is_disabled(): void
     {
         config()->set('services.turnstile.enabled', false);
@@ -82,7 +156,7 @@ class LoginTest extends TestCase
             'password' => 'kata-sandi-salah',
         ])->assertRedirect(route('login'))
             ->assertSessionHasErrors([
-                'credentials' => 'Username atau kata sandi tidak cocok. Periksa kembali lalu coba lagi.',
+                'credentials' => 'Username atau kata sandinya salah. Coba cek lagi.',
             ])
             ->assertSessionHasInput('username', $user->username);
 
@@ -129,7 +203,7 @@ class LoginTest extends TestCase
             'cf-turnstile-response' => 'valid-token',
         ])->assertRedirect(route('login'))
             ->assertSessionHasErrors([
-                'credentials' => 'Username atau kata sandi tidak cocok. Periksa kembali lalu coba lagi.',
+                'credentials' => 'Username atau kata sandinya salah. Coba cek lagi.',
             ])
             ->assertSessionHasInput('username', $user->username);
 
@@ -171,7 +245,7 @@ class LoginTest extends TestCase
             'password' => 'kata-sandi-aman',
             'cf-turnstile-response' => 'expired-token',
         ])->assertSessionHasErrors([
-            'cf-turnstile-response' => 'Verifikasi keamanan gagal atau telah kedaluwarsa. Silakan coba kembali.',
+            'cf-turnstile-response' => 'Pemeriksaan keamanan belum berhasil. Ulangi sekali lagi.',
         ]);
 
         $this->assertGuest();
@@ -191,7 +265,7 @@ class LoginTest extends TestCase
             'password' => 'kata-sandi-aman',
             'cf-turnstile-response' => 'unverified-token',
         ])->assertSessionHasErrors([
-            'cf-turnstile-response' => 'Layanan verifikasi keamanan sedang tidak dapat dihubungi. Silakan coba kembali.',
+            'cf-turnstile-response' => 'Pemeriksaan keamanan sedang bermasalah. Coba lagi sebentar.',
         ]);
 
         $this->assertGuest();
@@ -209,7 +283,6 @@ class LoginTest extends TestCase
             'security.force_https' => true,
             'session.secure' => true,
             'session.encrypt' => true,
-            'biometrics.liveness_required' => true,
             'services.turnstile.enabled' => false,
         ]);
 

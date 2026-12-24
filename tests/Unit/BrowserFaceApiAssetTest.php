@@ -18,17 +18,19 @@ class BrowserFaceApiAssetTest extends TestCase
         $this->assertStringContainsString('loadFromUri', $asset);
     }
 
-    public function test_attendance_supports_required_liveness_with_local_face_match_fallback(): void
+    public function test_attendance_supports_photo_only_and_liveness_modes(): void
     {
         $attendance = file_get_contents(public_path('js/attendance.js'));
         $enrollment = file_get_contents(public_path('js/face-enrollment.js'));
 
         $this->assertIsString($attendance);
-        $this->assertStringContainsString("data.set('face_image', biometricPayload.faceImage)", $attendance);
-        $this->assertStringContainsString('BiometricLiveness.captureFrame', $attendance);
+        $this->assertStringContainsString('face_image: captureFrame(video, canvas)', $attendance);
         $this->assertStringContainsString('BiometricLiveness.run', $attendance);
-        $this->assertStringContainsString("data.set('liveness_challenge_id'", $attendance);
-        $this->assertStringContainsString("data.append('liveness_frames[]'", $attendance);
+        $this->assertStringContainsString('liveness_challenge_id', $attendance);
+        $this->assertStringContainsString('liveness_frames', $attendance);
+        $this->assertStringContainsString("ATTENDANCE_ASSET_REVISION = 'attendance-v14'", $attendance);
+        $this->assertStringContainsString('assetRevision !== ATTENDANCE_ASSET_REVISION', $attendance);
+        $this->assertStringContainsString('Aplikasinya baru diperbarui', $attendance);
         $this->assertStringContainsString("'face_occluded'", $attendance);
         $this->assertStringContainsString("'face_partial'", $attendance);
         $this->assertStringContainsString("'face_blurry'", $attendance);

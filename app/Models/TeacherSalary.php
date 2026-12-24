@@ -19,6 +19,18 @@ class TeacherSalary extends Model
         'potongan_per_absen' => 'decimal:2',
     ];
 
+    public static function ensureFor(Teacher $teacher): self
+    {
+        return self::firstOrCreate(
+            ['teacher_id' => $teacher->id],
+            [
+                'gaji_pokok' => 0,
+                'potongan_per_absen' => 20000,
+                'keterangan' => 'Diisi otomatis, bisa diubah bendahara.',
+            ],
+        );
+    }
+
     public function teacher(): BelongsTo
     {
         return $this->belongsTo(Teacher::class);

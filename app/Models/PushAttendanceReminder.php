@@ -12,8 +12,12 @@ class PushAttendanceReminder extends Model
         'attendance_session_id',
         'reminder_date',
         'reminder_type',
+        'reminder_stage',
         'last_attempted_at',
         'attempt_count',
+        'status',
+        'claimed_at',
+        'failed_at',
         'sent_at',
     ];
 
@@ -21,6 +25,8 @@ class PushAttendanceReminder extends Model
         'reminder_date' => 'date',
         'last_attempted_at' => 'datetime',
         'attempt_count' => 'integer',
+        'claimed_at' => 'datetime',
+        'failed_at' => 'datetime',
         'sent_at' => 'datetime',
     ];
 

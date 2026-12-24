@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use Carbon\Carbon;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -25,6 +27,11 @@ class PayrollPeriod extends Model
         'finalized_at' => 'datetime',
     ];
 
+    public static function existsFor(CarbonInterface $date): bool
+    {
+        return static::where('tahun', $date->year)->where('bulan', $date->month)->exists();
+    }
+
     public function items(): HasMany
     {
         return $this->hasMany(PayrollItem::class);
@@ -47,12 +54,6 @@ class PayrollPeriod extends Model
 
     public function getNamaPeriodeAttribute(): string
     {
-        $namaBulan = [
-            1 => 'Januari', 2 => 'Februari', 3 => 'Maret', 4 => 'April',
-            5 => 'Mei', 6 => 'Juni', 7 => 'Juli', 8 => 'Agustus',
-            9 => 'September', 10 => 'Oktober', 11 => 'November', 12 => 'Desember',
-        ];
-
-        return ($namaBulan[(int) $this->bulan] ?? $this->bulan) . ' ' . $this->tahun;
+        return Carbon::create($this->tahun, $this->bulan)->translatedFormat('F Y');
     }
 }

@@ -2,13 +2,13 @@
     <thead>
         <tr>
             <th>Username</th>
-            <th>Nama Guru</th>
-            <th>Role</th>
+            <th>Nama</th>
+            <th>Peran</th>
             <th>Email</th>
             <th>Jabatan</th>
             <th>Mata Pelajaran</th>
             <th>Sesi Absensi</th>
-            <th>Keterangan Password</th>
+            <th>Kata Sandi</th>
         </tr>
     </thead>
     <tbody>
@@ -31,7 +31,7 @@
                         Belum diatur
                     @endif
                 </td>
-                <td>Password tidak ditampilkan. Gunakan fitur lupa password atau ubah password lewat admin/profil.</td>
+                <td>Tidak ditampilkan. Kalau lupa, buat yang baru lewat Lupa kata sandi di halaman masuk.</td>
             </tr>
         @endforeach
     </tbody>

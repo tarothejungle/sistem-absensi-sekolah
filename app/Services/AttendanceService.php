@@ -20,14 +20,12 @@ use Throwable;
 | AttendanceService
 |--------------------------------------------------------------------------
 |
-| Seluruh logic absensi non-wajah berada di sini dan WAJIB identik dengan
-| project sistem-absensi-sekolah-hayyan. Satu-satunya perbedaan yang
-| diizinkan adalah isi method verifyFace() dan persistFacePhoto():
+| Satu alur untuk dua cara absen, dipilih lewat FACE_VERIFICATION_ENABLED:
 |
-|   - project ini            : pencocokan wajah terdaftar via FastAPI
-|   - project hayyan         : face capture saja (tanpa pencocokan)
+|   - true  : lokasi, pencocokan wajah, dan liveness via FastAPI
+|   - false : lokasi dan foto muka saja
 |
-| Jangan menambahkan cabang logic lain di luar dua method tersebut.
+| Perbedaannya hanya ada di verifyFace() dan verificationMethod().
 |
 */
 class AttendanceService
@@ -35,11 +33,11 @@ class AttendanceService
     public function __construct(
         private GeoFenceService $geo,
         private FaceVerificationService $face,
+        private BiometricLivenessChallengeService $challenges,
         private AttendanceWindowService $windowService,
         private DailyAttendanceStatusService $statusService,
         private TemporaryLeaveAttendancePolicy $temporaryLeavePolicy,
         private WorkScheduleResolver $scheduleResolver,
-        private BiometricLivenessChallengeService $livenessChallenges,
     ) {}
 
     public function checkIn(Teacher $teacher, array $data): array
@@ -49,7 +47,7 @@ class AttendanceService
         $session = $context['session'] ?? null;
 
         if (! $session) {
-            return $this->fail('Sesi absensi tidak valid untuk akun ini.');
+            return $this->fail('Sesi ini bukan jadwal Anda. Muat ulang halaman, lalu coba lagi.');
         }
 
         $attendanceDate = $context['date'];
@@ -63,7 +61,7 @@ class AttendanceService
         $location = SchoolLocation::where('status', 'aktif')->first();
 
         if (! $location) {
-            return $this->fail('Lokasi sekolah belum diatur admin.');
+            return $this->fail('Admin belum mengatur lokasi sekolah, jadi Anda belum bisa absen.');
         }
 
         $gpsResult = $this->validateGps($data, $location);
@@ -77,7 +75,7 @@ class AttendanceService
 
         if (! $this->windowService->isCheckInOpen($session, $now, $attendanceDate) && ! $isGraceActive) {
             return $this->fail(
-                'Check-in '.$session->nama_sesi.' hanya dapat dilakukan pada pukul '.
+                'Absen masuk '.$session->nama_sesi.' hanya dibuka pukul '.
                 substr($session->batas_check_in_mulai, 0, 5).' - '.
                 substr($session->batas_check_in_selesai, 0, 5).'.'
             );
@@ -90,16 +88,11 @@ class AttendanceService
             ->exists();
 
         if ($alreadyCheckedIn) {
-            return $this->fail('Anda sudah check-in untuk '.$session->nama_sesi.'.');
+            return $this->fail('Anda sudah absen masuk '.$session->nama_sesi.'.');
         }
 
         try {
-            $verification = $this->verifyFace(
-                $teacher,
-                $data,
-                BiometricLivenessChallenge::PURPOSE_CHECK_IN,
-                $session->id,
-            );
+            $verification = $this->verifyFace($teacher, $data, $session, BiometricLivenessChallenge::PURPOSE_CHECK_IN);
         } catch (FaceVerificationException $exception) {
             return $this->fail(
                 $exception->getMessage(),
@@ -115,7 +108,7 @@ class AttendanceService
             return $verification;
         }
 
-        [$statusKehadiran, $keterlambatanMenit] = $this->resolveLateness($session, $now, $attendanceDate, $isGraceActive);
+        [$statusKehadiran, $keterlambatanMenit] = $this->windowService->lateness($session, $now, $attendanceDate, $isGraceActive);
 
         $schedule = $this->scheduleResolver->scheduleForSession($teacher, $session, $today);
         $photo = null;
@@ -173,29 +166,29 @@ class AttendanceService
             $this->discardPhoto($photo);
             report($exception);
 
-            return $this->fail('Check-in belum dapat disimpan. Silakan coba kembali.');
+            return $this->fail('Absen masuk belum tersimpan. Coba lagi.');
         }
 
         if (! $saved) {
-            return $this->fail('Anda sudah check-in untuk '.$session->nama_sesi.'.');
+            return $this->fail('Anda sudah absen masuk '.$session->nama_sesi.'.');
         }
 
         if ($isGraceActive) {
             return $this->ok(
-                'Check-in berhasil disimpan untuk '.$session->nama_sesi.'. Status: hadir dengan grace izin sementara disetujui.',
+                'Absen masuk '.$session->nama_sesi.' tersimpan. Anda tidak dihitung terlambat karena izin sementaranya disetujui.',
                 $this->biometricSuccess()
             );
         }
 
         if ($statusKehadiran === 'terlambat') {
             return $this->ok(
-                'Check-in berhasil disimpan untuk '.$session->nama_sesi.'. Status: terlambat '.$keterlambatanMenit.' menit.',
+                'Absen masuk '.$session->nama_sesi.' tersimpan. Anda terlambat '.$keterlambatanMenit.' menit.',
                 $this->biometricSuccess()
             );
         }
 
         return $this->ok(
-            'Check-in berhasil disimpan untuk '.$session->nama_sesi.'. Status: hadir.',
+            'Absen masuk '.$session->nama_sesi.' tersimpan. Anda tepat waktu.',
             $this->biometricSuccess()
         );
     }
@@ -207,7 +200,7 @@ class AttendanceService
         $session = $context['session'] ?? null;
 
         if (! $session) {
-            return $this->fail('Sesi absensi tidak valid untuk akun ini.');
+            return $this->fail('Sesi ini bukan jadwal Anda. Muat ulang halaman, lalu coba lagi.');
         }
 
         $attendanceDate = $context['date'];
@@ -221,10 +214,10 @@ class AttendanceService
         $location = SchoolLocation::where('status', 'aktif')->first();
 
         if (! $location) {
-            return $this->fail('Lokasi sekolah belum diatur admin.');
+            return $this->fail('Admin belum mengatur lokasi sekolah, jadi Anda belum bisa absen.');
         }
 
-        $gpsResult = $this->validateGps($data, $location, 'Check-out');
+        $gpsResult = $this->validateGps($data, $location, 'Absen pulang');
 
         if (! $gpsResult['ok']) {
             return $gpsResult;
@@ -232,7 +225,7 @@ class AttendanceService
 
         if (! $this->windowService->isCheckOutOpen($session, $now, $attendanceDate)) {
             return $this->fail(
-                'Check-out '.$session->nama_sesi.' hanya dapat dilakukan pada pukul '.
+                'Absen pulang '.$session->nama_sesi.' hanya dibuka pukul '.
                 substr($session->batas_check_out_mulai, 0, 5).' - '.
                 substr($session->batas_check_out_selesai, 0, 5).'.'
             );
@@ -244,20 +237,15 @@ class AttendanceService
             ->first();
 
         if (! $attendance || ! $attendance->check_in_time) {
-            return $this->fail('Anda belum check-in untuk '.$session->nama_sesi.'.');
+            return $this->fail('Anda belum absen masuk '.$session->nama_sesi.'.');
         }
 
         if ($attendance->check_out_time) {
-            return $this->fail('Anda sudah check-out untuk '.$session->nama_sesi.'.');
+            return $this->fail('Anda sudah absen pulang '.$session->nama_sesi.'.');
         }
 
         try {
-            $verification = $this->verifyFace(
-                $teacher,
-                $data,
-                BiometricLivenessChallenge::PURPOSE_CHECK_OUT,
-                $session->id,
-            );
+            $verification = $this->verifyFace($teacher, $data, $session, BiometricLivenessChallenge::PURPOSE_CHECK_OUT);
         } catch (FaceVerificationException $exception) {
             return $this->fail(
                 $exception->getMessage(),
@@ -305,88 +293,67 @@ class AttendanceService
             $this->discardPhoto($photo);
             report($exception);
 
-            return $this->fail('Check-out belum dapat disimpan. Silakan coba kembali.');
+            return $this->fail('Absen pulang belum tersimpan. Coba lagi.');
         }
 
         if (! $saved) {
-            return $this->fail('Status absensi sudah berubah. Muat ulang halaman lalu coba kembali.');
+            return $this->fail('Data absennya baru saja berubah. Muat ulang halaman, lalu coba lagi.');
         }
 
         return $this->ok(
-            'Check-out berhasil disimpan untuk '.$session->nama_sesi.'.',
+            'Absen pulang '.$session->nama_sesi.' tersimpan. Hati-hati di jalan.',
             $this->biometricSuccess()
         );
     }
 
-    /*
-    |--------------------------------------------------------------------------
-    | Titik batas fitur wajah — HANYA bagian di bawah ini yang boleh berbeda
-    |--------------------------------------------------------------------------
-    */
-
-    private function verifyFace(Teacher $teacher, array $data, string $purpose, int $attendanceSessionId): array
+    private function verifyFace(Teacher $teacher, array $data, AttendanceSession $session, string $purpose): array
     {
+        if (! config('biometrics.verification_enabled')) {
+            if (! $this->face->isValidImage($data['face_image'])) {
+                return $this->fail('Fotonya tidak terbaca. Pastikan kamera menyala, lalu coba lagi.', 'invalid_image', 'biometric', true);
+            }
+
+            return ['ok' => true, 'message' => '', 'audit_image' => $data['face_image']];
+        }
+
         if (! $teacher->faceEnrollment) {
             return $this->fail(
-                'Wajah belum didaftarkan. Hubungi admin untuk pendaftaran wajah.',
+                'Wajah Anda belum terdaftar. Daftarkan dulu di halaman Akun.',
                 'face_not_enrolled',
                 'biometric',
             );
         }
 
-        if (config('biometrics.liveness_required')) {
-            $challenge = null;
-            try {
-                $challenge = $this->livenessChallenges->begin(
-                    $teacher->user,
-                    $teacher,
-                    (string) ($data['liveness_challenge_id'] ?? ''),
-                    $purpose,
-                    $attendanceSessionId,
-                );
-                $frames = $data['liveness_frames'] ?? [];
-                $result = $this->face->verifyLiveness($frames, $teacher->faceEnrollment, $challenge);
-                if (! $result['matched']) {
-                    throw new FaceVerificationException(
-                        'face_mismatch',
-                        'Wajah tidak cocok dengan data terdaftar. Pastikan wajah menghadap kamera lalu coba lagi.',
-                        true,
-                    );
-                }
-                $this->livenessChallenges->markPassed($challenge);
+        $frames = array_values($data['liveness_frames']);
+        $challenge = $this->challenges->begin($teacher->user, $teacher, $data['liveness_challenge_id'], $purpose, $session->id);
 
-                return [
-                    'ok' => true,
-                    'message' => '',
-                    'distance' => $result['distance'],
-                    'audit_image' => $frames[$result['audit_frame_index']] ?? null,
-                    'liveness_challenge_id' => $challenge->id,
-                ];
-            } catch (FaceVerificationException $exception) {
-                if ($challenge) {
-                    $this->livenessChallenges->markFailed($challenge, $exception->reason);
-                }
-                throw $exception;
-            }
+        try {
+            $result = $this->face->verifyLiveness($frames, $teacher->faceEnrollment, $challenge);
+        } catch (FaceVerificationException $exception) {
+            $this->challenges->markFailed($challenge, $exception->reason);
+
+            throw $exception;
         }
 
-        $auditImage = is_string($data['face_image'] ?? null) ? $data['face_image'] : null;
-        $result = $this->face->verify($auditImage, $teacher->faceEnrollment);
-
         if (! $result['matched']) {
+            $this->challenges->markFailed($challenge, 'face_mismatch');
+
             return $this->fail(
-                'Wajah tidak cocok dengan data terdaftar. Pastikan wajah menghadap kamera lalu coba lagi.',
+                'Wajahnya belum cocok dengan yang terdaftar. Lihat lurus ke kamera, lalu coba lagi.',
                 'face_mismatch',
                 'biometric',
                 true,
             );
         }
 
+        $this->challenges->markPassed($challenge);
+
         return [
             'ok' => true,
             'message' => '',
             'distance' => $result['distance'],
-            'audit_image' => $auditImage,
+            'liveness_challenge_id' => $challenge->id,
+            'audit_image' => $frames[$result['audit_frame_index']] ?? $frames[0],
         ];
     }
 
@@ -397,7 +364,7 @@ class AttendanceService
 
     private function verificationMethod(): string
     {
-        return config('biometrics.liveness_required') ? 'face_liveness_fastapi' : 'face_match_fastapi';
+        return config('biometrics.verification_enabled') ? 'face_liveness_fastapi' : 'face';
     }
 
     private function checkInVerificationColumns(array $verification): array
@@ -421,27 +388,6 @@ class AttendanceService
     | Logic bersama — wajib identik di kedua project
     |--------------------------------------------------------------------------
     */
-
-    private function resolveLateness(
-        AttendanceSession $session,
-        Carbon $now,
-        Carbon $attendanceDate,
-        bool $isGraceActive
-    ): array {
-        if ($isGraceActive) {
-            return ['hadir', 0];
-        }
-
-        if ($this->windowService->isOnTime($session, $now, $attendanceDate)) {
-            return ['hadir', 0];
-        }
-
-        // Keterlambatan dihitung dari jam_masuk, bukan dari batas toleransi,
-        // agar konsisten dengan label "Terlambat X menit" di semua laporan.
-        $jamMasuk = $this->windowService->resolve($session, $attendanceDate)['jam_masuk'];
-
-        return ['terlambat', (int) floor($jamMasuk->diffInMinutes($now))];
-    }
 
     /**
      * @return array{session: AttendanceSession, date: Carbon}|null
@@ -494,29 +440,28 @@ class AttendanceService
         );
     }
 
-    private function validateGps(array $data, SchoolLocation $location, string $label = 'Absensi'): array
+    private function validateGps(array $data, SchoolLocation $location, string $label = 'Absen masuk'): array
     {
         $latitude = $data['latitude'] ?? null;
         $longitude = $data['longitude'] ?? null;
 
         if ($latitude === null || $longitude === null) {
-            return $this->fail('GPS tidak terbaca. Aktifkan lokasi dan coba lagi.');
+            return $this->fail('Lokasi Anda belum terbaca. Nyalakan GPS, lalu coba lagi.');
         }
 
         $gpsAccuracy = (float) ($data['accuracy'] ?? 0);
 
         if ($gpsAccuracy < 0) {
-            return $this->fail('Akurasi GPS tidak valid.');
+            return $this->fail('Lokasi Anda belum terbaca dengan benar. Coba lagi.');
         }
 
         $maxGpsAccuracy = $this->maxGpsAccuracy($location);
 
         if ($gpsAccuracy > $maxGpsAccuracy) {
             return $this->fail(
-                $label.' ditolak. Akurasi GPS terlalu rendah. '.
-                'Akurasi terdeteksi: '.round($gpsAccuracy).' meter. '.
-                'Maksimal akurasi yang diizinkan: '.round($maxGpsAccuracy).' meter. '.
-                'Aktifkan mode akurasi tinggi GPS, mendekat ke area terbuka, lalu coba lagi.'
+                $label.' belum bisa, karena GPS masih meleset sekitar '.round($gpsAccuracy).' meter. '.
+                'Batasnya '.round($maxGpsAccuracy).' meter. '.
+                'Pindah ke tempat terbuka, tunggu sebentar, lalu coba lagi.'
             );
         }
 
@@ -535,10 +480,8 @@ class AttendanceService
         */
         if ($distance > (float) $location->radius_meter) {
             return $this->fail(
-                $label.' ditolak. Anda berada di luar radius sekolah. '.
-                'Jarak terdeteksi: '.round($distance).' meter. '.
-                'Radius sekolah: '.$location->radius_meter.' meter. '.
-                'Akurasi GPS: '.round($gpsAccuracy).' meter.'
+                $label.' belum bisa, karena Anda sekitar '.round($distance).' meter dari sekolah. '.
+                'Absen hanya bisa dalam jarak '.$location->radius_meter.' meter.'
             );
         }
 
@@ -566,6 +509,10 @@ class AttendanceService
 
     private function biometricSuccess(): array
     {
+        if (! config('biometrics.verification_enabled')) {
+            return [];
+        }
+
         return [
             'biometric' => [
                 'verified' => true,

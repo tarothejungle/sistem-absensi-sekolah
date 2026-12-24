@@ -19,6 +19,8 @@ class BiometricLivenessController extends Controller
         AttendanceWindowService $windowService,
         WorkScheduleResolver $scheduleResolver,
     ) {
+        abort_unless(config('biometrics.verification_enabled'), 404);
+
         $user = $request->user();
         abort_unless($user && in_array($user->role, Teacher::DATA_GURU_ROLES, true) && $user->teacher, 403);
 

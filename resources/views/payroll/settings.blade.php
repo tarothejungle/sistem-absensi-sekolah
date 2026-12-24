@@ -1,166 +1,52 @@
 @extends('layouts.app')
+@section('title', 'Gaji pokok')
 
 @section('content')
-<div class="container-fluid">
+<x-page-head title="Gaji pokok" sub="Dipakai setiap kali gaji dihitung. Potongan karena alfa masuk kas sekolah." />
 
-    <div class="ui-page-hero">
+@if ($errors->any())
+    <div class="note bad" role="alert">
         <div>
-            <h3>Pengaturan Gaji Guru</h3>
-            <p>Atur gaji pokok dan potongan ketidakhadiran guru.</p>
+            <strong>Belum tersimpan</strong>
+            <ul>
+                @foreach ($errors->all() as $error)
+                    <li>{{ $error }}</li>
+                @endforeach
+            </ul>
         </div>
     </div>
+@endif
 
+@if ($teachers->isEmpty())
+    <x-empty icon="people" title="Belum ada guru"><p>Guru yang sudah punya akun nanti muncul di sini.</p></x-empty>
+@else
     <form action="{{ route('payroll.settings.bulk-update') }}" method="POST">
         @csrf
-
-        <div class="card ui-form-card">
-            <div class="card-body">
-
-                <div class="alert alert-info">
-                    Nilai potongan disimpan per guru dan dipakai saat generate payroll. Nilai awal baru mengikuti tier gaji, lalu dapat disesuaikan bendahara. Potongan alfa/tidak hadir dicatat sebagai kas sekolah.
-                </div>
-
-                <div class="d-flex gap-2 justify-content-end mb-4 flex-wrap">
-                    <button type="submit" class="btn btn-primary">
-                        <i class="bi bi-save"></i> Simpan Perubahan
-                    </button>
-
-                    <a href="{{ route('payroll.index') }}" class="btn btn-secondary">
-                        <i class="bi bi-arrow-left"></i> Kembali ke Penggajian
-                    </a>
-                </div>
-
-                @if ($errors->any())
-                    <div class="ui-error-summary">
-                        <strong><i class="bi bi-exclamation-triangle"></i> Pengaturan gaji belum bisa disimpan</strong>
-                        <ul class="mb-0">
-                            @foreach ($errors->all() as $error)
-                                <li>{{ $error }}</li>
-                            @endforeach
-                        </ul>
-                    </div>
-                @endif
-
-                <div class="table-responsive-mobile">
-                    <table class="table table-bordered table-striped align-middle">
-                        <thead>
-                            <tr>
-                                <th>Guru</th>
-                                <th>Jabatan</th>
-                                <th>Gaji Pokok</th>
-                                <th>Potongan / Tidak Hadir</th>
-                                <th>Keterangan</th>
-                            </tr>
-                        </thead>
-
-                        <tbody>
-                            @forelse($teachers as $teacher)
-                                @php
-                                    $salary = $teacher->salary ?? null;
-
-                                    $gajiPokok = old(
-                                        'salaries.' . $teacher->id . '.gaji_pokok',
-                                        $salary->gaji_pokok ?? 0
-                                    );
-
-                                    $potonganOtomatis = old(
-                                        'salaries.' . $teacher->id . '.potongan_per_absen',
-                                        $salary->potongan_per_absen ?? ((float) $gajiPokok >= 1000000 ? 30000 : 20000)
-                                    );
-
-                                    $keterangan = old(
-                                        'salaries.' . $teacher->id . '.keterangan',
-                                        $salary->keterangan ?? 'Otomatis berdasarkan gaji pokok.'
-                                    );
-                                @endphp
-
-                                <tr>
-                                    <td>
-                                        <strong>{{ $teacher->nama_lengkap ?? '-' }}</strong>
-                                        <br>
-                                        <small class="text-muted">{{ $teacher->user->username ?? '-' }}</small>
-                                    </td>
-
-                                    <td>{{ $teacher->jabatan ?? '-' }}</td>
-
-                                    <td>
-                                        <input
-                                            type="number"
-                                            name="salaries[{{ $teacher->id }}][gaji_pokok]"
-                                            class="form-control gaji-pokok-input"
-                                            value="{{ $gajiPokok }}"
-                                            min="0"
-                                            required
-                                        >
-                                    </td>
-
-                                    <td>
-                                        <input
-                                            type="number"
-                                            name="salaries[{{ $teacher->id }}][potongan_per_absen]"
-                                            class="form-control potongan-input"
-                                            value="{{ $potonganOtomatis }}"
-                                            min="0"
-                                            step="0.01"
-                                            required
-                                        >
-
-                                        <small class="text-muted">
-                                            Dapat disesuaikan untuk guru ini.
-                                        </small>
-                                    </td>
-
-                                    <td>
-                                        <input
-                                            type="text"
-                                            name="salaries[{{ $teacher->id }}][keterangan]"
-                                            class="form-control"
-                                            value="{{ $keterangan }}"
-                                            placeholder="Opsional"
-                                        >
-                                    </td>
-                                </tr>
-                            @empty
-                                <tr>
-                                    <td colspan="5">
-                                        <div class="ui-empty-state">
-                                            <i class="bi bi-cash-stack"></i>
-                                            <div class="fw-bold">Belum ada data guru.</div>
-                                        </div>
-                                    </td>
-                                </tr>
-                            @endforelse
-                        </tbody>
-                    </table>
-                </div>
-
-                <div class="mt-3">
-                    {{ $teachers->links('pagination::bootstrap-5') }}
-                </div>
-
-            </div>
+        <div class="tw" tabindex="0" role="region" aria-label="Gaji pokok per guru">
+            <table>
+                <thead>
+                    <tr><th scope="col">Guru</th><th scope="col">Gaji pokok (Rp)</th><th scope="col">Potongan sekali tidak hadir (Rp)</th><th scope="col">Keterangan</th></tr>
+                </thead>
+                <tbody>
+                    @foreach ($teachers as $teacher)
+                        @php
+                            $salary = $teacher->salary;
+                            $key = 'salaries.'.$teacher->id.'.';
+                            $basic = old($key.'gaji_pokok', (float) ($salary->gaji_pokok ?? 0));
+                            $name = $teacher->nama_lengkap;
+                        @endphp
+                        <tr>
+                            <th scope="row"><x-person :name="$name" :sub="$teacher->jabatan" /></th>
+                            <td><input type="number" inputmode="numeric" name="salaries[{{ $teacher->id }}][gaji_pokok]" value="{{ $basic }}" min="0" required aria-label="Gaji pokok {{ $name }}" @error($key.'gaji_pokok') aria-invalid="true" @enderror></td>
+                            <td><input type="number" inputmode="decimal" name="salaries[{{ $teacher->id }}][potongan_per_absen]" value="{{ old($key.'potongan_per_absen', (float) ($salary->potongan_per_absen ?? ($basic >= 1000000 ? 30000 : 20000))) }}" min="0" step="0.01" required aria-label="Potongan sekali tidak hadir {{ $name }}" @error($key.'potongan_per_absen') aria-invalid="true" @enderror></td>
+                            <td><input type="text" name="salaries[{{ $teacher->id }}][keterangan]" value="{{ old($key.'keterangan', $salary->keterangan) }}" aria-label="Keterangan gaji {{ $name }}"></td>
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
         </div>
+        <div class="acts end"><button type="submit" class="btn pri">Simpan halaman ini</button></div>
     </form>
-</div>
+    {{ $teachers->links() }}
+@endif
 @endsection
-
-@push('scripts')
-<script nonce='{{ request()->attributes->get('csp_nonce') }}'>
-    document.addEventListener('DOMContentLoaded', function () {
-        document.querySelectorAll('tr').forEach(function (row) {
-            const gajiInput = row.querySelector('.gaji-pokok-input');
-            const potonganInput = row.querySelector('.potongan-input');
-
-            if (!gajiInput || !potonganInput) {
-                return;
-            }
-
-            gajiInput.addEventListener('change', function () {
-                if (potonganInput.value === '') {
-                    potonganInput.value = parseFloat(gajiInput.value || 0) >= 1000000 ? 30000 : 20000;
-                }
-            });
-        });
-    });
-</script>
-@endpush

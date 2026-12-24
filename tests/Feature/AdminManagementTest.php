@@ -93,7 +93,7 @@ class AdminManagementTest extends TestCase
         $html = (new TeacherAccountsExport)->view()->render();
 
         $this->assertStringNotContainsString('Lantaburo1', $html);
-        $this->assertStringContainsString('Password tidak ditampilkan', $html);
+        $this->assertStringContainsString('Tidak ditampilkan', $html);
 
         $pdfHtml = view('admin.exports.teacher_accounts_pdf', [
             'teachers' => Teacher::with(['user', 'attendanceSessions'])

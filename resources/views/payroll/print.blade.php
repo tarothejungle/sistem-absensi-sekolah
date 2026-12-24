@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
     <meta charset="UTF-8">
-    <title>Rekap Penggajian {{ $period->nama_periode }}</title>
+    <title>Rekap Gaji {{ $period->nama_periode }}</title>
     <style>
         body { font-family: DejaVu Sans, sans-serif; font-size: 11px; color: #111; }
         h2, p { text-align: center; margin: 0; }
@@ -15,7 +15,7 @@
     </style>
 </head>
 <body>
-    <h2>Rekap Penggajian Guru</h2>
+    <h2>Rekap Gaji Guru</h2>
     <p class="subtitle">Periode {{ $period->nama_periode }} ({{ $period->tanggal_mulai->format('d/m/Y') }} - {{ $period->tanggal_selesai->format('d/m/Y') }})</p>
 
     <table>
@@ -26,7 +26,7 @@
                 <th>Jabatan</th>
                 <th>Gaji Pokok</th>
                 <th>Potongan</th>
-                <th>Tambahan Infal</th>
+                <th>Tambahan Pengganti</th>
                 <th>Gaji Bersih</th>
                 <th>Keterangan</th>
             </tr>
@@ -41,7 +41,7 @@
                     <td class="right">Rp {{ number_format($item->potongan_absen, 0, ',', '.') }}</td>
                     <td class="right">Rp {{ number_format($item->tambahan_infal, 0, ',', '.') }}</td>
                     <td class="right"><strong>Rp {{ number_format($item->gaji_bersih, 0, ',', '.') }}</strong></td>
-                    <td>Tidak hadir: {{ $item->jumlah_absen_diganti }}x; Mengganti: {{ $item->jumlah_mengganti }}x</td>
+                    <td>{{ $item->jumlah_absen_diganti }}x tidak hadir, {{ $item->jumlah_mengganti }}x mengganti</td>
                 </tr>
             @endforeach
         </tbody>

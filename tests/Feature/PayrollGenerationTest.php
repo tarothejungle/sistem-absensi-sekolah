@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Models\Attendance;
+use App\Models\AttendanceSession;
 use App\Models\LeaveRequest;
 use App\Models\PayrollItem;
 use App\Models\PayrollPeriod;
@@ -277,6 +279,117 @@ class PayrollGenerationTest extends TestCase
             ]);
 
         $response->assertForbidden();
+    }
+
+    public function test_stale_alpha_covered_by_approved_leave_is_not_deducted_again(): void
+    {
+        $payrollUser = $this->createUser('bendahara');
+        [$replacedTeacher] = $this->createTeacherUser('guru', 'Guru Diganti');
+        [$unreplacedTeacher] = $this->createTeacherUser('guru', 'Guru Tanpa Pengganti');
+        [$infalTeacher] = $this->createTeacherUser('guru', 'Guru Pengganti');
+
+        foreach ([$replacedTeacher, $unreplacedTeacher] as $teacher) {
+            $this->createSalary($teacher, 1500000, 20000);
+            $this->createAlpha($teacher, '2037-05-11');
+            $this->createAlpha($teacher, '2037-05-12');
+            $leave = $this->createLeave($teacher, '2037-05-11', '2037-05-11', 'disetujui');
+            if ($teacher->is($replacedTeacher)) {
+                $leave->infalTeachers()->attach($infalTeacher->id, ['status_infal' => 'disetujui']);
+            }
+        }
+
+        $this->actingAs($payrollUser)
+            ->post(route('payroll.generate'), ['tahun' => 2037, 'bulan' => 5])
+            ->assertSessionHas('success');
+
+        $period = PayrollPeriod::where('tahun', 2037)->where('bulan', 5)->firstOrFail();
+
+        // 11 Mei: potongan izin satu kali. 12 Mei: alfa di luar izin tetap dipotong.
+        $this->assertEquals(40000, (float) $this->payrollItem($period, $replacedTeacher)->potongan_absen);
+        $this->assertEquals(20000, (float) $this->payrollItem($period, $unreplacedTeacher)->potongan_absen);
+    }
+
+    public function test_pending_or_temporary_leave_does_not_waive_alpha_deduction(): void
+    {
+        $payrollUser = $this->createUser('bendahara');
+        [$pendingTeacher] = $this->createTeacherUser('guru', 'Guru Izin Pending');
+        [$temporaryTeacher] = $this->createTeacherUser('guru', 'Guru Izin Sementara');
+
+        foreach ([$pendingTeacher, $temporaryTeacher] as $teacher) {
+            $this->createSalary($teacher, 1500000, 20000);
+            $this->createAlpha($teacher, '2037-05-11');
+        }
+        $this->createLeave($pendingTeacher, '2037-05-11', '2037-05-11', 'pending');
+        $this->createLeave($temporaryTeacher, '2037-05-11', '2037-05-11', 'disetujui')
+            ->update(['is_sementara' => true, 'jam_mulai' => '07:00', 'jam_selesai' => '08:00']);
+
+        $this->actingAs($payrollUser)
+            ->post(route('payroll.generate'), ['tahun' => 2037, 'bulan' => 5])
+            ->assertSessionHas('success');
+
+        $period = PayrollPeriod::where('tahun', 2037)->where('bulan', 5)->firstOrFail();
+        $this->assertEquals(20000, (float) $this->payrollItem($period, $pendingTeacher)->potongan_absen);
+        $this->assertEquals(20000, (float) $this->payrollItem($period, $temporaryTeacher)->potongan_absen);
+    }
+
+    public function test_approving_backdated_leave_corrects_only_alpha_within_leave_dates(): void
+    {
+        $approver = $this->createUser('super_admin');
+        [$teacher] = $this->createTeacherUser('guru', 'Guru Izin Mundur');
+        [$otherTeacher] = $this->createTeacherUser('guru', 'Guru Lain');
+        $first = $this->createAlpha($teacher, '2037-05-11');
+        $last = $this->createAlpha($teacher, '2037-05-12');
+        $outside = $this->createAlpha($teacher, '2037-05-13');
+        $other = $this->createAlpha($otherTeacher, '2037-05-11');
+        $present = $this->createAlpha($teacher, '2037-05-12');
+        $present->update(['status_kehadiran' => 'hadir', 'check_in_time' => '07:00:00']);
+        $leave = $this->createLeave($teacher, '2037-05-11', '2037-05-12', 'pending');
+
+        $this->actingAs($approver)
+            ->post(route('leave.approve', $leave))
+            ->assertSessionHas('success');
+
+        $this->assertSame('izin', $first->fresh()->status_kehadiran);
+        $this->assertSame('izin', $last->fresh()->status_kehadiran);
+        $this->assertSame('alfa', $outside->fresh()->status_kehadiran);
+        $this->assertSame('alfa', $other->fresh()->status_kehadiran);
+        $this->assertSame('hadir', $present->fresh()->status_kehadiran);
+    }
+
+    private function createAlpha(Teacher $teacher, string $date): Attendance
+    {
+        $session = AttendanceSession::create([
+            'nama_sesi' => 'Sesi Payroll '.uniqid(),
+            'jam_masuk' => '07:00',
+            'jam_pulang' => '12:00',
+            'toleransi_terlambat' => 15,
+            'batas_check_in_mulai' => '06:30',
+            'batas_check_in_selesai' => '07:30',
+            'batas_check_out_mulai' => '12:00',
+            'batas_check_out_selesai' => '13:00',
+            'status' => 'aktif',
+        ]);
+
+        return Attendance::create([
+            'teacher_id' => $teacher->id,
+            'attendance_session_id' => $session->id,
+            'tanggal' => $date,
+            'status_kehadiran' => 'alfa',
+            'verification_method' => 'system_auto',
+            'device_info' => 'system-auto-status',
+        ]);
+    }
+
+    private function createLeave(Teacher $teacher, string $start, string $end, string $status): LeaveRequest
+    {
+        return LeaveRequest::create([
+            'teacher_id' => $teacher->id,
+            'jenis_pengajuan' => 'izin',
+            'tanggal_mulai' => $start,
+            'tanggal_selesai' => $end,
+            'alasan' => 'Data test izin.',
+            'status_pengajuan' => $status,
+        ]);
     }
 
     private function payrollItem(PayrollPeriod $period, Teacher $teacher): PayrollItem

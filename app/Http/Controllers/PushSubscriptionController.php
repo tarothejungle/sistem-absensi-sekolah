@@ -2,18 +2,19 @@
 
 namespace App\Http\Controllers;
 
-use App\Jobs\SendWebPushNotification;
 use App\Models\PushSubscription;
 use App\Support\PushEndpointValidator;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class PushSubscriptionController extends Controller
 {
     public function publicKey(): JsonResponse
     {
         abort_unless(config('pwa.push_enabled'), 404);
+        abort_unless(filled(config('pwa.vapid_public_key')), 503, 'Sekolah belum mengaktifkan notifikasi.');
 
         return response()->json([
             'public_key' => config('pwa.vapid_public_key'),
@@ -22,7 +23,7 @@ class PushSubscriptionController extends Controller
 
     public function store(Request $request, PushEndpointValidator $endpointValidator): JsonResponse
     {
-        abort_unless(config('pwa.push_enabled'), 503, 'Push notification belum diaktifkan.');
+        abort_unless(config('pwa.push_enabled'), 503, 'Sekolah belum mengaktifkan notifikasi.');
 
         $data = $request->validate([
             'endpoint' => ['required', 'string', 'max:4096', 'url', 'starts_with:https://'],
@@ -34,38 +35,25 @@ class PushSubscriptionController extends Controller
         ]);
 
         $endpoint = $endpointValidator->validate($data['endpoint']);
+        $this->validateSubscriptionKeys($data['keys']['p256dh'], $data['keys']['auth']);
         $existing = PushSubscription::where('endpoint_hash', PushSubscription::endpointHash($endpoint))->first();
-        if ($existing && (int) $existing->user_id !== (int) $request->user()->id) {
+        if ($existing && ! $request->user()->ownsPushSubscription($existing)) {
             return response()->json([
-                'message' => 'Endpoint push sudah terdaftar pada akun lain.',
+                'message' => 'Notifikasi di perangkat ini masih terhubung ke akun lain. Matikan dulu dari akun itu.',
             ], 409);
         }
 
-        $shouldSendConfirmation = ! $existing;
-        $subscription = PushSubscription::updateOrCreate(
-            ['endpoint_hash' => PushSubscription::endpointHash($endpoint)],
-            [
-                'user_id' => $request->user()->id,
-                'endpoint' => $endpoint,
-                'public_key' => $data['keys']['p256dh'],
-                'auth_token' => $data['keys']['auth'],
-                'content_encoding' => $data['content_encoding'] ?? 'aes128gcm',
-                'user_agent' => $data['user_agent'] ?? $request->userAgent(),
-                'last_used_at' => now(),
-            ]
+        $subscription = $request->user()->updatePushSubscription(
+            $endpoint,
+            $data['keys']['p256dh'],
+            $data['keys']['auth'],
+            $data['content_encoding'] ?? 'aes128gcm',
         );
-
-        if ($shouldSendConfirmation) {
-            SendWebPushNotification::dispatch($request->user()->id, [
-                'title' => 'Notifikasi perangkat aktif',
-                'body' => 'Notifikasi absensi akan dikirim ke perangkat ini.',
-                'type' => 'system',
-                'url' => route('dashboard', [], false),
-                'icon' => '/icons/icon-192.png',
-                'badge' => '/icons/icon-192.png',
-                'tag' => 'push-subscription-confirmed',
-            ]);
-        }
+        $subscription->forceFill([
+            'user_agent' => $data['user_agent'] ?? $request->userAgent(),
+            'last_used_at' => now(),
+        ])->save();
+        $request->session()->put('push.endpoint_hash', PushSubscription::endpointHash($endpoint));
 
         return response()->json([
             'ok' => true,
@@ -79,11 +67,35 @@ class PushSubscriptionController extends Controller
             'endpoint' => ['required', 'string', 'max:4096'],
         ]);
 
-        PushSubscription::query()
-            ->where('user_id', $request->user()->id)
+        $request->user()->pushSubscriptions()
             ->where('endpoint_hash', PushSubscription::endpointHash($data['endpoint']))
             ->delete();
+        $request->session()->forget('push.endpoint_hash');
 
         return response()->json(['ok' => true]);
+    }
+
+    private function validateSubscriptionKeys(string $publicKey, string $authToken): void
+    {
+        $decodedPublicKey = $this->decodeBase64Url($publicKey);
+        $decodedAuthToken = $this->decodeBase64Url($authToken);
+
+        if ($decodedPublicKey === false
+            || strlen($decodedPublicKey) !== 65
+            || ord($decodedPublicKey[0]) !== 4
+            || $decodedAuthToken === false
+            || strlen($decodedAuthToken) !== 16) {
+            throw ValidationException::withMessages([
+                'keys' => 'Notifikasi belum bisa dinyalakan di browser ini. Muat ulang halaman, lalu coba lagi.',
+            ]);
+        }
+    }
+
+    private function decodeBase64Url(string $value): string|false
+    {
+        $value = strtr($value, '-_', '+/');
+        $value .= str_repeat('=', (4 - strlen($value) % 4) % 4);
+
+        return base64_decode($value, true);
     }
 }

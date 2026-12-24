@@ -15,7 +15,7 @@ class EnsureUserIsActive
             $request->session()->invalidate();
             $request->session()->regenerateToken();
 
-            return redirect()->route('login')->with('error', 'Akun Anda sudah tidak aktif.');
+            return redirect()->route('login')->with('error', 'Akun Anda sudah dinonaktifkan. Hubungi admin sekolah.');
         }
 
         return $next($request);

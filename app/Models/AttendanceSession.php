@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 
 class AttendanceSession extends Model
@@ -26,5 +27,23 @@ class AttendanceSession extends Model
             'attendance_session_id',
             'teacher_id'
         )->withPivot('is_primary')->withTimestamps();
+    }
+
+    public function attendances()
+    {
+        return $this->hasMany(Attendance::class);
+    }
+
+    public function dutySchedules()
+    {
+        return $this->belongsToMany(DutySchedule::class, 'attendance_session_duty_schedule');
+    }
+
+    public function scopeInUse(Builder $query): void
+    {
+        $query->where(fn (Builder $query) => $query
+            ->whereHas('teachers')
+            ->orWhereHas('attendances')
+            ->orWhereHas('dutySchedules'));
     }
 }

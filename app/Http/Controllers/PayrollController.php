@@ -56,7 +56,7 @@ class PayrollController extends Controller
 
         $teachers->getCollection()->each(function (Teacher $teacher): void {
             if (! $teacher->salary) {
-                $teacher->setRelation('salary', $this->ensureTeacherSalary($teacher));
+                $teacher->setRelation('salary', TeacherSalary::ensureFor($teacher));
             }
         });
 
@@ -81,7 +81,7 @@ class PayrollController extends Controller
             ],
         );
 
-        return back()->with('success', 'Pengaturan gaji '.($teacher->nama_lengkap ?? 'guru').' berhasil diperbarui.');
+        return back()->with('success', 'Gaji pokok '.($teacher->nama_lengkap ?? 'guru').' sudah disimpan.');
     }
 
     public function bulkUpdateSettings(Request $request)
@@ -97,7 +97,7 @@ class PayrollController extends Controller
 
         if ($teacherIds->contains(false)
             || Teacher::whereIn('id', $teacherIds)->count() !== $teacherIds->unique()->count()) {
-            abort(422, 'Data guru pada pengaturan gaji tidak valid.');
+            abort(422, 'Ada guru yang tidak ditemukan. Muat ulang halaman, lalu coba lagi.');
         }
 
         DB::transaction(function () use ($data): void {
@@ -113,7 +113,7 @@ class PayrollController extends Controller
             }
         });
 
-        return back()->with('success', 'Semua pengaturan gaji guru berhasil disimpan.');
+        return back()->with('success', 'Gaji pokok di halaman ini sudah disimpan.');
     }
 
     public function generate(Request $request, PayrollGenerationService $service)
@@ -131,7 +131,7 @@ class PayrollController extends Controller
         }
 
         return redirect()->route('payroll.index')
-            ->with('success', 'Penggajian berhasil dibuat ulang dalam status draft.');
+            ->with('success', 'Gaji sudah dihitung. Cek angkanya, lalu kunci kalau sudah benar.');
     }
 
     public function finalize(PayrollPeriod $period)
@@ -157,8 +157,8 @@ class PayrollController extends Controller
         });
 
         return back()->with($updated ? 'success' : 'error', $updated
-            ? 'Periode payroll berhasil difinalisasi dan dikunci.'
-            : 'Periode payroll sudah berstatus final.');
+            ? 'Gaji bulan ini sudah dikunci.'
+            : 'Gaji bulan ini memang sudah dikunci.');
     }
 
     public function reopen(Request $request, PayrollPeriod $period)
@@ -182,8 +182,8 @@ class PayrollController extends Controller
         });
 
         return back()->with($updated ? 'success' : 'error', $updated
-            ? 'Periode payroll dibuka kembali menjadi draft.'
-            : 'Hanya periode final yang dapat dibuka kembali.');
+            ? 'Kuncinya sudah dibuka. Gajinya bisa dihitung ulang.'
+            : 'Gaji bulan ini belum dikunci.');
     }
 
     public function show(PayrollPeriod $period)
@@ -221,26 +221,9 @@ class PayrollController extends Controller
             ->stream('slip-gaji-'.str_replace(' ', '-', strtolower($item->teacher->nama_lengkap ?? 'guru')).'.pdf');
     }
 
-    private function ensureTeacherSalary(Teacher $teacher): TeacherSalary
-    {
-        return TeacherSalary::firstOrCreate(
-            ['teacher_id' => $teacher->id],
-            [
-                'gaji_pokok' => 0,
-                'potongan_per_absen' => $this->defaultDeduction(0),
-                'keterangan' => 'Nilai awal otomatis; dapat diubah bendahara.',
-            ],
-        );
-    }
-
-    private function defaultDeduction(float $baseSalary): float
-    {
-        return $baseSalary >= 1000000 ? 30000 : 20000;
-    }
-
     private function authorizePayrollAccess(): void
     {
         abort_unless(auth()->check() && in_array(auth()->user()->role, ['bendahara', 'super_admin'], true), 403,
-            'Anda tidak memiliki akses ke menu penggajian.');
+            'Menu Gaji bukan untuk akun Anda.');
     }
 }

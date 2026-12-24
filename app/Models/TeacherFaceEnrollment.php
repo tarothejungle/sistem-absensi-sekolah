@@ -49,14 +49,4 @@ class TeacherFaceEnrollment extends Model
     {
         return $this->belongsTo(Teacher::class);
     }
-
-    public function livenessChallenge(): BelongsTo
-    {
-        return $this->belongsTo(BiometricLivenessChallenge::class, 'liveness_challenge_id');
-    }
-
-    public function enrolledBy(): BelongsTo
-    {
-        return $this->belongsTo(User::class, 'enrolled_by');
-    }
 }

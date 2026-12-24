@@ -79,6 +79,25 @@ class AttendanceWindowService
     }
 
     /**
+     * Keterlambatan dihitung dari jam_masuk, bukan dari batas toleransi,
+     * agar konsisten dengan label "Terlambat X menit" di semua laporan.
+     *
+     * @return array{0: 'hadir'|'terlambat', 1: int}
+     */
+    public function lateness(
+        AttendanceSession $session,
+        CarbonInterface $checkInTime,
+        CarbonInterface|string $attendanceDate,
+        bool $isGraceActive
+    ): array {
+        if ($isGraceActive || $this->isOnTime($session, $checkInTime, $attendanceDate)) {
+            return ['hadir', 0];
+        }
+
+        return ['terlambat', (int) floor($this->resolve($session, $attendanceDate)['jam_masuk']->diffInMinutes($checkInTime))];
+    }
+
+    /**
      * @return array<int, Carbon>
      */
     public function candidateAttendanceDates(AttendanceSession $session, ?CarbonInterface $at = null): array
@@ -97,26 +116,6 @@ class AttendanceWindowService
         return $dates;
     }
 
-    public function attendanceDateForWindow(
-        AttendanceSession $session,
-        string $windowType,
-        ?CarbonInterface $at = null
-    ): ?Carbon {
-        $now = $at ? Carbon::instance($at)->timezone(config('app.timezone')) : now(config('app.timezone'));
-
-        foreach ($this->candidateAttendanceDates($session, $now) as $date) {
-            $window = $this->resolve($session, $date);
-            $start = $windowType === 'check_out' ? $window['check_out_mulai'] : $window['check_in_mulai'];
-            $end = $windowType === 'check_out' ? $window['check_out_selesai'] : $window['check_in_selesai'];
-
-            if ($now->betweenIncluded($start, $end)) {
-                return $date;
-            }
-        }
-
-        return null;
-    }
-
     public function checkInStatusMessage(
         AttendanceSession $session,
         CarbonInterface|string|null $currentTime = null,
@@ -126,19 +125,19 @@ class AttendanceWindowService
         $now = $this->currentAt($currentTime, $window['attendance_date'], $window['check_in_mulai'], $window['check_in_selesai']);
 
         if ($now->lt($window['check_in_mulai'])) {
-            return 'Check-in akan dibuka pukul '.$window['check_in_mulai']->format('H:i').'.';
+            return 'Absen masuk dibuka pukul '.$window['check_in_mulai']->format('H:i').'.';
         }
 
         if ($now->lte($window['batas_tepat_waktu'])) {
-            return 'Check-in tersedia sampai pukul '.$window['check_in_selesai']->format('H:i').'.';
+            return 'Absen masuk dibuka sampai pukul '.$window['check_in_selesai']->format('H:i').'.';
         }
 
         if ($now->lte($window['check_in_selesai'])) {
-            return 'Check-in masih tersedia sampai pukul '.$window['check_in_selesai']->format('H:i').
-                '. Status akan tercatat terlambat.';
+            return 'Anda masih bisa absen masuk sampai pukul '.$window['check_in_selesai']->format('H:i').
+                ', tapi tercatat terlambat.';
         }
 
-        return 'Batas check-in berakhir pukul '.$window['check_in_selesai']->format('H:i').'.';
+        return 'Absen masuk sudah ditutup pukul '.$window['check_in_selesai']->format('H:i').'.';
     }
 
     public function checkOutStatusMessage(
@@ -150,14 +149,14 @@ class AttendanceWindowService
         $now = $this->currentAt($currentTime, $window['attendance_date'], $window['check_out_mulai'], $window['check_out_selesai']);
 
         if ($now->lt($window['check_out_mulai'])) {
-            return 'Check-out akan dibuka pukul '.$window['check_out_mulai']->format('H:i').'.';
+            return 'Absen pulang dibuka pukul '.$window['check_out_mulai']->format('H:i').'.';
         }
 
         if ($now->lte($window['check_out_selesai'])) {
-            return 'Check-out tersedia sampai pukul '.$window['check_out_selesai']->format('H:i').'.';
+            return 'Absen pulang dibuka sampai pukul '.$window['check_out_selesai']->format('H:i').'.';
         }
 
-        return 'Batas check-out berakhir pukul '.$window['check_out_selesai']->format('H:i').'.';
+        return 'Absen pulang sudah ditutup pukul '.$window['check_out_selesai']->format('H:i').'.';
     }
 
     private function attendanceDate(CarbonInterface|string|null $date): Carbon

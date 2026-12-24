@@ -31,7 +31,7 @@ class BiometricStatusTest extends TestCase
             ->assertJsonPath('enrollment.compatible', true);
     }
 
-    public function test_status_allows_attendance_face_match_when_liveness_is_unavailable(): void
+    public function test_status_fails_closed_when_liveness_is_unavailable(): void
     {
         [$user] = $this->createTeacherUser(true);
         $this->fakeHealth(true, TeacherFaceEnrollment::MODEL_VERSION, false);
@@ -39,8 +39,8 @@ class BiometricStatusTest extends TestCase
         $this->actingAs($user)
             ->getJson(route('biometric.status'))
             ->assertOk()
-            ->assertJsonPath('ready', true)
-            ->assertJsonPath('service.ready', true)
+            ->assertJsonPath('ready', false)
+            ->assertJsonPath('service.state', 'liveness_unavailable')
             ->assertJsonPath('service.liveness_ready', false)
             ->assertJsonPath('enrollment.compatible', true);
     }

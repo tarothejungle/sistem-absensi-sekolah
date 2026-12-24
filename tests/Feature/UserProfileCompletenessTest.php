@@ -190,7 +190,7 @@ class UserProfileCompletenessTest extends TestCase
     {
         [$teacher, $user] = $this->createGuruWithFullProfile();
 
-        $this->assertTrue($this->service->isComplete($user));
+        $this->assertTrue($this->service->check($user)['is_complete']);
     }
 
     public function test_is_complete_method_returns_false_when_incomplete(): void
@@ -198,7 +198,7 @@ class UserProfileCompletenessTest extends TestCase
         [$teacher, $user] = $this->createGuruWithFullProfile();
         $user->update(['profile_photo' => null]);
 
-        $this->assertFalse($this->service->isComplete($user));
+        $this->assertFalse($this->service->check($user)['is_complete']);
     }
 
     public function test_missing_fields_returns_labels(): void
@@ -211,7 +211,7 @@ class UserProfileCompletenessTest extends TestCase
             'pendidikan_terakhir' => null,
         ]);
 
-        $missing = $this->service->missingFields($user);
+        $missing = $this->service->check($user)['missing'];
 
         $this->assertCount(4, $missing);
         $this->assertArrayHasKey('profile_photo', $missing);

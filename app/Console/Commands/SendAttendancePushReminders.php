@@ -2,12 +2,13 @@
 
 namespace App\Console\Commands;
 
-use App\Jobs\SendWebPushNotification;
+use App\Jobs\SendAttendanceReminder;
 use App\Models\PushAttendanceReminder;
-use App\Models\PushSubscription;
 use App\Models\User;
-use App\Services\AppNotificationService;
+use App\Services\AttendanceReminderService;
+use App\Services\SystemMaintenance;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 class SendAttendancePushReminders extends Command
@@ -16,8 +17,14 @@ class SendAttendancePushReminders extends Command
 
     protected $description = 'Kirim pengingat push check-in/check-out tanpa duplikasi';
 
-    public function handle(): int
+    public function handle(AttendanceReminderService $reminders, SystemMaintenance $maintenance): int
     {
+        if ($maintenance->current()) {
+            $this->info('Pengingat ditunda selama maintenance.');
+
+            return self::SUCCESS;
+        }
+
         if (! config('pwa.push_enabled') || ! Schema::hasTable('push_attendance_reminders')) {
             $this->info('Push reminder tidak aktif.');
 
@@ -29,49 +36,69 @@ class SendAttendancePushReminders extends Command
             ->whereIn('role', User::ATTENDANCE_ROLES)
             ->where('status', 'aktif')
             ->with('teacher')
-            ->chunkById(100, function ($users) use (&$sent): void {
+            ->chunkById(100, function ($users) use (&$sent, $reminders): void {
                 foreach ($users as $user) {
-                    $reminder = AppNotificationService::attendanceReminderForUser($user)->first();
-                    if (! $reminder || ! isset($reminder->session_id, $reminder->reminder_date, $reminder->reminder_type)) {
+                    if (! $user->pushSubscriptions()->exists()) {
                         continue;
                     }
 
-                    if (! PushSubscription::where('user_id', $user->id)->exists()) {
-                        continue;
+                    foreach ($reminders->candidates($user) as $reminder) {
+                        $attributes = [
+                            'user_id' => $user->id,
+                            'attendance_session_id' => $reminder->session_id,
+                            'reminder_date' => $reminder->reminder_date,
+                            'reminder_type' => $reminder->reminder_type,
+                            'reminder_stage' => $reminder->reminder_stage,
+                        ];
+                        $timestamp = now();
+                        DB::table('push_attendance_reminders')->insertOrIgnore($attributes + [
+                            'status' => 'pending',
+                            'attempt_count' => 0,
+                            'created_at' => $timestamp,
+                            'updated_at' => $timestamp,
+                        ]);
+                        $delivery = PushAttendanceReminder::where($attributes)->first();
+
+                        if (! $delivery || ! $this->claim($delivery)) {
+                            continue;
+                        }
+
+                        SendAttendanceReminder::dispatch($delivery->id);
+                        $sent++;
                     }
-
-                    $delivery = PushAttendanceReminder::firstOrCreate([
-                        'user_id' => $user->id,
-                        'attendance_session_id' => $reminder->session_id,
-                        'reminder_date' => $reminder->reminder_date,
-                        'reminder_type' => $reminder->reminder_type,
-                    ]);
-
-                    $retryAfter = max(60, (int) config('pwa.push_retry_after_seconds', 300));
-                    if ($delivery->sent_at || ($delivery->last_attempted_at && $delivery->last_attempted_at->gt(now()->subSeconds($retryAfter)))) {
-                        continue;
-                    }
-
-                    $delivery->forceFill([
-                        'last_attempted_at' => now(),
-                        'attempt_count' => ((int) $delivery->attempt_count) + 1,
-                    ])->save();
-
-                    SendWebPushNotification::dispatch($user->id, [
-                        'title' => $reminder->title,
-                        'body' => $reminder->message,
-                        'type' => 'attendance',
-                        'url' => $reminder->url ?: route('attendance.index', [], false),
-                        'icon' => '/icons/icon-192.png',
-                        'badge' => '/icons/icon-192.png',
-                        'tag' => 'attendance-'.$reminder->reminder_type.'-'.$reminder->session_id.'-'.$reminder->reminder_date,
-                    ], $delivery->id);
-                    $sent++;
                 }
             });
 
         $this->info("{$sent} pengingat attendance dijadwalkan.");
 
         return self::SUCCESS;
+    }
+
+    private function claim(PushAttendanceReminder $delivery): bool
+    {
+        $retryAfter = max(60, (int) config('pwa.push_retry_after_seconds', 300));
+        $maxAttempts = max(1, (int) config('pwa.push_max_attempts', 3));
+        $now = now();
+
+        return PushAttendanceReminder::query()
+            ->whereKey($delivery->id)
+            ->whereNull('sent_at')
+            ->where('status', '!=', 'cancelled')
+            ->where('attempt_count', '<', $maxAttempts)
+            ->where(function ($query) use ($now, $retryAfter): void {
+                $query->whereNull('last_attempted_at')
+                    ->orWhere('last_attempted_at', '<=', $now->copy()->subSeconds($retryAfter));
+            })
+            ->where(function ($query) use ($now, $retryAfter): void {
+                $query->whereNull('claimed_at')
+                    ->orWhere('claimed_at', '<=', $now->copy()->subSeconds($retryAfter));
+            })
+            ->update([
+                'status' => 'queued',
+                'claimed_at' => $now,
+                'last_attempted_at' => $now,
+                'attempt_count' => DB::raw('attempt_count + 1'),
+                'updated_at' => $now,
+            ]) === 1;
     }
 }

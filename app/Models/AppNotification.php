@@ -24,9 +24,4 @@ class AppNotification extends Model
     {
         return $this->belongsTo(User::class);
     }
-
-    public function isUnread(): bool
-    {
-        return is_null($this->read_at);
-    }
 }

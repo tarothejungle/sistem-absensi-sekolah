@@ -45,7 +45,7 @@ class BiometricLivenessChallengeService
                 || (int) ($challenge->attendance_session_id ?? 0) !== (int) ($attendanceSessionId ?? 0)) {
                 throw new FaceVerificationException(
                     'liveness_wrong_context',
-                    'Challenge liveness tidak sesuai dengan akun atau tindakan absensi.',
+                    'Arahan gerakan ini bukan untuk akun Anda. Ulangi dari awal.',
                 );
             }
 
@@ -58,7 +58,7 @@ class BiometricLivenessChallengeService
 
                 throw new FaceVerificationException(
                     'liveness_challenge_expired',
-                    'Challenge liveness telah kedaluwarsa. Mulai pemindaian ulang.',
+                    'Waktunya sudah habis. Ulangi dari awal.',
                     true,
                 );
             }
@@ -66,7 +66,7 @@ class BiometricLivenessChallengeService
             if ($challenge->status !== BiometricLivenessChallenge::STATUS_PENDING || $challenge->consumed_at !== null) {
                 throw new FaceVerificationException(
                     'liveness_challenge_used',
-                    'Challenge liveness sudah digunakan. Mulai pemindaian ulang.',
+                    'Arahan gerakan ini sudah dipakai. Ulangi dari awal.',
                     true,
                 );
             }

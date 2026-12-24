@@ -129,7 +129,7 @@ class TemporaryLeaveAttendanceGraceTest extends TestCase
             'longitude' => 106.81666600,
             'accuracy' => 15,
             ...$this->livenessPayload($user, $teacher, \App\Models\BiometricLivenessChallenge::PURPOSE_CHECK_IN, $session->id),
-        ])->assertSessionHas('success', fn (string $message) => str_contains($message, 'grace izin sementara'));
+        ])->assertSessionHas('success', fn (string $message) => str_contains($message, 'izin sementaranya disetujui'));
 
         $attendance = Attendance::where('teacher_id', $teacher->id)->firstOrFail();
         $this->assertSame('hadir', $attendance->status_kehadiran);
@@ -169,7 +169,7 @@ class TemporaryLeaveAttendanceGraceTest extends TestCase
 
         $this->actingAs($user)->get(route('attendance.index'))
             ->assertOk()
-            ->assertSee('Grace izin sementara #'.$leave->id);
+            ->assertSee('Memakai izin sementara #'.$leave->id);
     }
 
     public function test_approval_syncs_only_requested_teacher_and_date_while_grace_is_active(): void

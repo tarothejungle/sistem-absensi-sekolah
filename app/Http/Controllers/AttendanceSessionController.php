@@ -39,7 +39,7 @@ class AttendanceSessionController extends Controller
 
         return redirect()
             ->route('admin.attendance-sessions.index')
-            ->with('success', 'Sesi absensi berhasil ditambahkan.');
+            ->with('success', 'Sesi sudah ditambahkan.');
     }
 
     public function edit(AttendanceSession $session)
@@ -63,7 +63,7 @@ class AttendanceSessionController extends Controller
 
         return redirect()
             ->route('admin.attendance-sessions.index')
-            ->with('success', 'Sesi absensi berhasil diperbarui.');
+            ->with('success', 'Sesi sudah disimpan.');
     }
 
     public function bulkDestroy(Request $request)
@@ -73,34 +73,24 @@ class AttendanceSessionController extends Controller
             'session_ids.*' => 'exists:attendance_sessions,id',
         ]);
 
-        $sessions = AttendanceSession::withCount('teachers')
-            ->whereIn('id', $data['session_ids'])
-            ->get();
-
-        if ($sessions->isEmpty()) {
-            return back()->with('error', 'Pilih sesi absensi yang ingin dihapus.');
+        if (AttendanceSession::whereIn('id', $data['session_ids'])->inUse()->exists()) {
+            return back()->with('error', 'Tidak ada yang dihapus, karena sebagian sesinya masih dipakai di jadwal guru, piket, atau riwayat absen. Nonaktifkan saja sesinya.');
         }
 
-        $blockedSessions = $sessions->where('teachers_count', '>', 0);
+        AttendanceSession::whereIn('id', $data['session_ids'])->delete();
 
-        if ($blockedSessions->isNotEmpty()) {
-            return back()->with('error', 'Sebagian sesi masih digunakan oleh guru, jadi tidak bisa dihapus massal.');
-        }
-
-        AttendanceSession::whereIn('id', $sessions->pluck('id'))->delete();
-
-        return back()->with('success', 'Sesi absensi terpilih berhasil dihapus.');
+        return back()->with('success', 'Sesi yang dicentang sudah dihapus.');
     }
 
     public function destroy(AttendanceSession $session)
     {
-        if ($session->teachers()->count() > 0) {
-            return back()->with('error', 'Sesi tidak dapat dihapus karena masih digunakan oleh guru.');
+        if (AttendanceSession::whereKey($session->id)->inUse()->exists()) {
+            return back()->with('error', 'Sesi ini masih dipakai di jadwal guru, piket, atau riwayat absen, jadi tidak bisa dihapus. Nonaktifkan saja sesinya.');
         }
 
         $session->delete();
 
-        return back()->with('success', 'Sesi absensi berhasil dihapus.');
+        return back()->with('success', 'Sesi sudah dihapus.');
     }
 
     public function toggle(AttendanceSession $session)
@@ -109,7 +99,7 @@ class AttendanceSessionController extends Controller
             'status' => $session->status === 'aktif' ? 'nonaktif' : 'aktif',
         ]);
 
-        return back()->with('success', 'Status sesi absensi berhasil diubah.');
+        return back()->with('success', $session->nama_sesi.($session->status === 'aktif' ? ' diaktifkan.' : ' dinonaktifkan.'));
     }
 
     private function rules(): array
@@ -135,19 +125,19 @@ class AttendanceSessionController extends Controller
         $toleransi = (int) $data['toleransi_terlambat'];
 
         if ($window['batas_tepat_waktu']->gt($window['check_in_selesai'])) {
-            $errors[] = 'Jam masuk ditambah toleransi ('.substr($data['jam_masuk'], 0, 5).' + '.$toleransi.' mnt) tidak boleh melewati batas akhir check-in ('.substr($data['batas_check_in_selesai'], 0, 5).').';
+            $errors[] = 'Absen masuk ditutup pukul '.substr($data['batas_check_in_selesai'], 0, 5).', padahal dengan toleransi '.$toleransi.' menit guru masih tepat waktu sampai '.$window['batas_tepat_waktu']->format('H:i').'. Mundurkan jam tutupnya atau kurangi toleransinya.';
         }
 
         if ($window['check_in_mulai']->equalTo($window['check_in_selesai'])) {
-            $errors[] = 'Batas mulai dan akhir check-in tidak boleh sama.';
+            $errors[] = 'Jam buka dan tutup absen masuk tidak boleh sama.';
         } elseif ($window['check_in_mulai']->diffInMinutes($window['check_in_selesai']) > 720) {
-            $errors[] = 'Rentang check-in tidak boleh lebih dari 12 jam.';
+            $errors[] = 'Absen masuk paling lama dibuka 12 jam.';
         }
 
         if ($window['check_out_mulai']->equalTo($window['check_out_selesai'])) {
-            $errors[] = 'Batas mulai dan akhir check-out tidak boleh sama.';
+            $errors[] = 'Jam buka dan tutup absen pulang tidak boleh sama.';
         } elseif ($window['check_out_mulai']->diffInMinutes($window['check_out_selesai']) > 720) {
-            $errors[] = 'Rentang check-out tidak boleh lebih dari 12 jam.';
+            $errors[] = 'Absen pulang paling lama dibuka 12 jam.';
         }
 
         return $errors;

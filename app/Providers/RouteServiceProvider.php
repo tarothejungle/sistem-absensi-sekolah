@@ -48,7 +48,7 @@ class RouteServiceProvider extends ServiceProvider
                         return response()->json([
                             'ok' => false,
                             'code' => 'rate_limited',
-                            'message' => $message.' Tunggu '.$retryAfter.' detik lalu coba kembali.',
+                            'message' => $message.' Tunggu '.$retryAfter.' detik, lalu coba lagi.',
                             'retry_after' => $retryAfter,
                         ], 429, $headers);
                     });
@@ -58,27 +58,27 @@ class RouteServiceProvider extends ServiceProvider
         $registerBiometricLimiter(
             'biometric-status',
             (int) config('biometrics.status_rate_limit_per_minute', 60),
-            'Pemeriksaan status biometrik dilakukan terlalu sering.',
+            'Pengenal wajah terlalu sering dicek.',
         );
         $registerBiometricLimiter(
             'liveness-challenge',
             (int) config('biometrics.challenge_rate_limit_per_minute', 15),
-            'Pembuatan challenge liveness dilakukan terlalu sering.',
+            'Arahan gerakan terlalu sering diminta.',
         );
         $registerBiometricLimiter(
             'face-enrollment',
             (int) config('biometrics.enrollment_rate_limit_per_minute', 8),
-            'Percobaan pendaftaran wajah dilakukan terlalu sering.',
+            'Sudah terlalu sering mencoba daftar wajah.',
         );
         $registerBiometricLimiter(
             'attendance-check-in',
             (int) config('biometrics.attendance_rate_limit_per_minute', 10),
-            'Percobaan check-in dilakukan terlalu sering.',
+            'Sudah terlalu sering mencoba absen masuk.',
         );
         $registerBiometricLimiter(
             'attendance-check-out',
             (int) config('biometrics.attendance_rate_limit_per_minute', 10),
-            'Percobaan check-out dilakukan terlalu sering.',
+            'Sudah terlalu sering mencoba absen pulang.',
         );
 
         $this->routes(function () {

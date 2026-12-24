@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Attendance;
 use App\Models\LeaveRequest;
 use App\Models\Teacher;
 use App\Services\AppNotificationService;
@@ -23,6 +24,12 @@ class LeaveRequestController extends Controller
 
     private const APPROVER_ROLES = ['super_admin', 'kepala_sekolah'];
 
+    private const INFAL_MESSAGES = [
+        'infal_teacher_ids.*.distinct' => 'Ada guru pengganti yang terpilih dua kali.',
+        'infal_teacher_ids.*.not_in' => 'Anda tidak bisa memilih diri sendiri sebagai pengganti.',
+        'infal_teacher_ids.*.exists' => 'Guru pengganti yang dipilih sudah tidak aktif. Pilih orang lain.',
+    ];
+
     public function index(Request $request)
     {
         $user = $request->user();
@@ -31,7 +38,7 @@ class LeaveRequestController extends Controller
         if (in_array($user->role, self::REQUESTER_ROLES, true)) {
             $teacher = $user->teacher;
             if (! $teacher) {
-                return redirect()->route('dashboard')->with('error', 'Data guru untuk akun ini belum tersedia.');
+                return redirect()->route('profile.edit')->with('error', 'Akun ini belum terhubung ke data guru. Hubungi admin sekolah.');
             }
 
             $query->where(fn (Builder $query) => $query
@@ -48,7 +55,7 @@ class LeaveRequestController extends Controller
     {
         $teacher = $this->requesterTeacher($request);
 
-        return view('leave.create', ['teachers' => $this->eligibleInfalTeachers($teacher->id)]);
+        return view('leave.form', ['teachers' => $this->eligibleInfalTeachers($teacher->id)]);
     }
 
     public function store(Request $request)
@@ -77,13 +84,13 @@ class LeaveRequestController extends Controller
 
         AppNotificationService::sendToRoles(
             self::APPROVER_ROLES,
-            'Pengajuan izin/cuti baru',
-            ($teacher->nama_lengkap ?? 'Guru').' mengajukan '.$this->leaveTypeLabel($leave).' dan menunggu approval.',
+            'Ada pengajuan izin baru',
+            ($teacher->nama_lengkap ?? 'Guru').' mengajukan '.$this->leaveTypeLabel($leave).'. Buka untuk menanggapi.',
             'leave',
             route('leave.index')
         );
 
-        return redirect()->route('leave.index')->with('success', 'Pengajuan berhasil dikirim dan menunggu approval.');
+        return redirect()->route('leave.index')->with('success', 'Pengajuan terkirim. Tinggal menunggu disetujui.');
     }
 
     public function edit(Request $request, LeaveRequest $leave)
@@ -95,10 +102,10 @@ class LeaveRequestController extends Controller
             && $leave->infalTeachers->contains(fn (Teacher $teacher) => $teacher->pivot->status_infal === 'ditolak');
 
         if ($leave->status_pengajuan !== 'pending' && ! $replaceRejected) {
-            return redirect()->route('leave.index')->with('error', 'Pengajuan ini tidak dapat diedit.');
+            return redirect()->route('leave.index')->with('error', 'Pengajuan ini tidak bisa diubah lagi.');
         }
 
-        return view('leave.edit', [
+        return view('leave.form', [
             'leave' => $leave,
             'teachers' => $this->eligibleInfalTeachers($leave->teacher_id),
             'modeGantiInfal' => $replaceRejected,
@@ -135,11 +142,11 @@ class LeaveRequestController extends Controller
                 $this->notifyPendingInfals($leave->fresh('infalTeachers.user'));
             }
 
-            return redirect()->route('leave.index')->with('success', 'Daftar guru pengganti berhasil diperbarui.');
+            return redirect()->route('leave.index')->with('success', 'Guru pengganti sudah diganti. Tinggal menunggu jawabannya.');
         }
 
         if ($leave->status_pengajuan !== 'pending') {
-            return redirect()->route('leave.index')->with('error', 'Pengajuan ini tidak dapat diedit karena sudah diproses.');
+            return redirect()->route('leave.index')->with('error', 'Pengajuan ini sudah ditanggapi, jadi tidak bisa diubah lagi.');
         }
 
         $validated = $this->validateLeaveRequestPayload($request, $leave->teacher_id, $leave);
@@ -150,6 +157,7 @@ class LeaveRequestController extends Controller
 
         try {
             DB::transaction(function () use ($leave, $validated, $newAttachment): void {
+                $this->lockPendingLeave($leave);
                 $data = $this->leaveData($validated);
                 if ($newAttachment) {
                     $data['lampiran'] = $newAttachment;
@@ -166,21 +174,24 @@ class LeaveRequestController extends Controller
             $this->deleteAttachmentFile($oldAttachment);
         }
 
-        return redirect()->route('leave.index')->with('success', 'Pengajuan berhasil diperbarui.');
+        return redirect()->route('leave.index')->with('success', 'Pengajuan sudah disimpan.');
     }
 
     public function destroy(Request $request, LeaveRequest $leave)
     {
         $this->authorizeLeaveOwner($request, $leave);
         if ($leave->status_pengajuan !== 'pending') {
-            return redirect()->route('leave.index')->with('error', 'Pengajuan yang sudah diproses tidak dapat dihapus.');
+            return redirect()->route('leave.index')->with('error', 'Pengajuan ini sudah ditanggapi, jadi tidak bisa dihapus.');
         }
 
         $attachment = $leave->lampiran;
-        DB::transaction(fn () => $leave->delete());
+        DB::transaction(function () use ($leave): void {
+            $this->lockPendingLeave($leave);
+            $leave->delete();
+        });
         $this->deleteAttachmentFile($attachment);
 
-        return redirect()->route('leave.index')->with('success', 'Pengajuan berhasil dihapus.');
+        return redirect()->route('leave.index')->with('success', 'Pengajuan sudah dihapus.');
     }
 
     public function approve(Request $request, LeaveRequest $leave, DailyAttendanceStatusService $attendanceStatusService)
@@ -199,11 +210,21 @@ class LeaveRequestController extends Controller
                 'catatan_approval' => $data['catatan_approval'] ?? null,
             ]);
 
+            // Scheduler hanya meninjau kemarin dan hari ini, jadi alfa lama dikoreksi di sini.
+            if (! $locked->is_sementara) {
+                Attendance::where('teacher_id', $locked->teacher_id)
+                    ->whereBetween('tanggal', [$locked->tanggal_mulai->toDateString(), $locked->tanggal_selesai->toDateString()])
+                    ->where('status_kehadiran', 'alfa')
+                    ->whereNull('check_in_time')
+                    ->whereNull('check_out_time')
+                    ->update(['status_kehadiran' => $locked->jenis_pengajuan]);
+            }
+
             return $locked->fresh(['teacher.user', 'infalTeachers.user']);
         });
 
         if (! $leave) {
-            return back()->with('error', 'Pengajuan ini sudah diproses.');
+            return back()->with('error', 'Pengajuan ini sudah ditanggapi.');
         }
 
         if ($leave->is_sementara) {
@@ -211,15 +232,15 @@ class LeaveRequestController extends Controller
         }
 
         if ($leave->teacher?->user_id) {
-            $message = 'Pengajuan '.$this->leaveTypeLabel($leave).' Anda disetujui.';
+            $message = ucfirst($this->leaveTypeLabel($leave)).', '.$leave->tanggalLabel().'.';
             if (! empty($data['catatan_approval'])) {
                 $message .= ' Catatan: '.$data['catatan_approval'];
             }
-            AppNotificationService::send($leave->teacher->user_id, 'Pengajuan izin/cuti disetujui', $message, 'leave', route('leave.index'));
+            AppNotificationService::send($leave->teacher->user_id, 'Pengajuan Anda disetujui', $message, 'leave', route('leave.index'));
         }
         $this->notifyPendingInfals($leave->fresh('infalTeachers.user'));
 
-        return back()->with('success', 'Pengajuan berhasil disetujui.');
+        return back()->with('success', 'Pengajuan disetujui. Yang mengajukan sudah diberi tahu.');
     }
 
     public function reject(Request $request, LeaveRequest $leave)
@@ -245,18 +266,18 @@ class LeaveRequestController extends Controller
         });
 
         if (! $leave) {
-            return back()->with('error', 'Pengajuan ini sudah diproses.');
+            return back()->with('error', 'Pengajuan ini sudah ditanggapi.');
         }
 
         if ($leave->teacher?->user_id) {
-            $message = 'Pengajuan '.$this->leaveTypeLabel($leave).' Anda ditolak.';
+            $message = ucfirst($this->leaveTypeLabel($leave)).', '.$leave->tanggalLabel().'.';
             if (! empty($data['catatan_approval'])) {
                 $message .= ' Catatan: '.$data['catatan_approval'];
             }
-            AppNotificationService::send($leave->teacher->user_id, 'Pengajuan izin/cuti ditolak', $message, 'leave', route('leave.index'));
+            AppNotificationService::send($leave->teacher->user_id, 'Pengajuan Anda ditolak', $message, 'leave', route('leave.index'));
         }
 
-        return back()->with('success', 'Pengajuan berhasil ditolak.');
+        return back()->with('success', 'Pengajuan ditolak. Yang mengajukan sudah diberi tahu.');
     }
 
     public function approveInfal(Request $request, LeaveRequest $leave)
@@ -264,19 +285,22 @@ class LeaveRequestController extends Controller
         $teacher = $this->requesterTeacher($request);
         $result = $this->updateInfalStatus($leave, $teacher, 'disetujui');
         if ($result === 'leave_pending') {
-            return back()->with('error', 'Pengajuan utama belum disetujui.');
+            return back()->with('error', 'Tunggu sampai izin ini disetujui dulu.');
         }
         if ($result === 'forbidden') {
-            abort(403, 'Anda tidak memiliki akses untuk menyetujui penggantian ini.');
+            abort(403, 'Permintaan ini bukan untuk Anda.');
         }
         if ($result === 'processed') {
-            return back()->with('error', 'Status guru pengganti sudah diproses.');
+            return back()->with('error', 'Anda sudah menjawab permintaan ini.');
+        }
+        if ($result === 'on_leave') {
+            return back()->with('error', 'Anda sendiri izin di tanggal itu, jadi belum bisa menggantikan.');
         }
 
         $leave = $leave->fresh('teacher.user');
-        $this->notifyRequesterOfInfal($leave, 'Guru pengganti menyetujui', ($teacher->nama_lengkap ?? 'Guru pengganti').' menyetujui permintaan infal Anda.');
+        $this->notifyRequesterOfInfal($leave, 'Guru pengganti bersedia', ($teacher->nama_lengkap ?? 'Guru pengganti').' bersedia menggantikan Anda.');
 
-        return back()->with('success', 'Anda menyetujui sebagai guru pengganti.');
+        return back()->with('success', 'Terima kasih. '.($leave->teacher->nama_lengkap ?? 'Guru yang izin').' sudah diberi tahu bahwa Anda bersedia.');
     }
 
     public function rejectInfal(Request $request, LeaveRequest $leave)
@@ -285,19 +309,19 @@ class LeaveRequestController extends Controller
         $data = $request->validate(['catatan_infal' => 'required|string|max:500']);
         $result = $this->updateInfalStatus($leave, $teacher, 'ditolak', $data['catatan_infal']);
         if ($result === 'leave_pending') {
-            return back()->with('error', 'Pengajuan utama belum disetujui.');
+            return back()->with('error', 'Tunggu sampai izin ini disetujui dulu.');
         }
         if ($result === 'forbidden') {
-            abort(403, 'Anda tidak memiliki akses untuk menolak penggantian ini.');
+            abort(403, 'Permintaan ini bukan untuk Anda.');
         }
         if ($result === 'processed') {
-            return back()->with('error', 'Status guru pengganti sudah diproses.');
+            return back()->with('error', 'Anda sudah menjawab permintaan ini.');
         }
 
         $leave = $leave->fresh('teacher.user');
-        $this->notifyRequesterOfInfal($leave, 'Guru pengganti menolak', ($teacher->nama_lengkap ?? 'Guru pengganti').' menolak permintaan infal. Catatan: '.$data['catatan_infal']);
+        $this->notifyRequesterOfInfal($leave, 'Guru pengganti tidak bisa', ($teacher->nama_lengkap ?? 'Guru pengganti').' tidak bisa menggantikan Anda. Alasannya: '.$data['catatan_infal']);
 
-        return back()->with('success', 'Anda menolak sebagai guru pengganti.');
+        return back()->with('success', 'Jawaban terkirim. '.($leave->teacher->nama_lengkap ?? 'Guru yang izin').' sudah diberi tahu.');
     }
 
     public function showAttachment(Request $request, LeaveRequest $leave)
@@ -306,18 +330,18 @@ class LeaveRequestController extends Controller
         if (in_array($user->role, self::REQUESTER_ROLES, true)) {
             $teacher = $user->teacher;
             if (! $teacher || ($leave->teacher_id !== $teacher->id && ! $leave->infalTeachers()->whereKey($teacher->id)->exists())) {
-                abort(403, 'Anda tidak memiliki akses ke lampiran ini.');
+                abort(403, 'Lampiran ini bukan untuk akun Anda.');
             }
         } elseif (! in_array($user->role, self::APPROVER_ROLES, true)) {
-            abort(403, 'Anda tidak memiliki akses ke lampiran ini.');
+            abort(403, 'Lampiran ini bukan untuk akun Anda.');
         }
 
         if (! $leave->lampiran) {
-            abort(404, 'Lampiran tidak ditemukan di database.');
+            abort(404, 'Pengajuan ini tidak punya lampiran.');
         }
         $path = $this->resolveAttachmentPath($leave->lampiran);
         if (! $path) {
-            abort(404, 'File lampiran tidak ditemukan.');
+            abort(404, 'Lampirannya tidak ditemukan.');
         }
 
         $response = response()->file($path);
@@ -336,7 +360,7 @@ class LeaveRequestController extends Controller
         }
         $teacher = $request->user()->teacher;
         if (! $teacher) {
-            abort(403, 'Data guru untuk akun ini belum tersedia.');
+            abort(403, 'Akun ini belum terhubung ke data guru. Hubungi admin sekolah.');
         }
 
         return $teacher;
@@ -354,8 +378,18 @@ class LeaveRequestController extends Controller
         if (! in_array($request->user()->role, self::REQUESTER_ROLES, true)
             || ! $request->user()->teacher
             || $leave->teacher_id !== $request->user()->teacher->id) {
-            abort(403, 'Anda tidak memiliki akses ke pengajuan ini.');
+            abort(403, 'Pengajuan ini bukan milik Anda.');
         }
+    }
+
+    /** Mencegah pengajuan berubah atau terhapus bila approver memprosesnya pada saat bersamaan. */
+    private function lockPendingLeave(LeaveRequest $leave): void
+    {
+        abort_unless(
+            LeaveRequest::query()->lockForUpdate()->findOrFail($leave->id)->status_pengajuan === 'pending',
+            409,
+            'Pengajuan ini baru saja ditanggapi. Muat ulang halaman.'
+        );
     }
 
     private function eligibleInfalTeachers(int $requesterId)
@@ -364,7 +398,7 @@ class LeaveRequestController extends Controller
             ->whereKeyNot($requesterId)
             ->whereHas('user', fn (Builder $query) => $query
                 ->where('status', 'aktif')
-                ->whereIn('role', Teacher::DATA_GURU_ROLES))
+                ->whereIn('role', self::REQUESTER_ROLES))
             ->with('user')
             ->orderBy('nama_lengkap')
             ->get();
@@ -372,7 +406,13 @@ class LeaveRequestController extends Controller
 
     private function validateInfalTeachers(Request $request, int $requesterId): array
     {
-        return $request->validate([
+        return $request->validate($this->infalRules($requesterId), self::INFAL_MESSAGES);
+    }
+
+    // Hanya role yang bisa merespons permintaan infal; kepala sekolah berperan sebagai approver.
+    private function infalRules(int $requesterId): array
+    {
+        return [
             'infal_teacher_ids' => ['nullable', 'array'],
             'infal_teacher_ids.*' => [
                 'integer',
@@ -383,13 +423,9 @@ class LeaveRequestController extends Controller
                         ->from('users')
                         ->whereColumn('users.id', 'teachers.user_id')
                         ->where('users.status', 'aktif')
-                        ->whereIn('users.role', Teacher::DATA_GURU_ROLES))),
+                        ->whereIn('users.role', self::REQUESTER_ROLES))),
             ],
-        ], [
-            'infal_teacher_ids.*.distinct' => 'Guru pengganti tidak boleh dipilih lebih dari sekali.',
-            'infal_teacher_ids.*.not_in' => 'Guru pengganti tidak boleh sama dengan guru yang mengajukan.',
-            'infal_teacher_ids.*.exists' => 'Guru pengganti harus memiliki akun aktif dengan role data guru.',
-        ]);
+        ];
     }
 
     private function validateLeaveRequestPayload(Request $request, int $requesterId, ?LeaveRequest $existing = null): array
@@ -411,19 +447,10 @@ class LeaveRequestController extends Controller
             ];
 
         if (! $isSementara) {
-            $rules += [
-                'infal_teacher_ids' => ['nullable', 'array'],
-                'infal_teacher_ids.*' => [
-                    'integer', 'distinct', Rule::notIn([$requesterId]),
-                    Rule::exists('teachers', 'id')->where(fn ($query) => $query
-                        ->whereExists(fn ($query) => $query->selectRaw('1')->from('users')
-                            ->whereColumn('users.id', 'teachers.user_id')->where('users.status', 'aktif')
-                            ->whereIn('users.role', Teacher::DATA_GURU_ROLES))),
-                ],
-            ];
+            $rules += $this->infalRules($requesterId);
         }
 
-        $validator = validator($request->all(), $rules);
+        $validator = validator($request->all(), $rules, self::INFAL_MESSAGES);
 
         $validator->after(function ($validator) use ($request, $requesterId, $isSementara, $existing): void {
             if ($validator->errors()->isNotEmpty()) {
@@ -440,7 +467,7 @@ class LeaveRequestController extends Controller
                 ->whereDate('tanggal_selesai', '>=', $date->toDateString());
 
             if (! $isSementara && $overlap->exists()) {
-                $validator->errors()->add('tanggal_mulai', 'Rentang tanggal tumpang tindih dengan pengajuan pending atau disetujui yang sudah ada.');
+                $validator->errors()->add('tanggal_mulai', 'Anda sudah punya pengajuan lain di tanggal ini.');
 
                 return;
             }
@@ -450,14 +477,14 @@ class LeaveRequestController extends Controller
             }
 
             if ((clone $overlap)->where('is_sementara', false)->exists()) {
-                $validator->errors()->add('tanggal_mulai', 'Tanggal izin sementara sudah tercakup pengajuan sehari penuh yang pending atau disetujui.');
+                $validator->errors()->add('tanggal_mulai', 'Anda sudah mengajukan izin sehari penuh di tanggal ini.');
 
                 return;
             }
 
             $dateChanged = ! $existing || ! $existing->tanggal_mulai?->isSameDay($date);
             if ($dateChanged && $date->isBefore(now('Asia/Jakarta')->startOfDay())) {
-                $validator->errors()->add('tanggal_mulai', 'Tanggal izin sementara baru tidak boleh sudah lewat.');
+                $validator->errors()->add('tanggal_mulai', 'Tanggalnya sudah lewat. Pilih hari ini atau sesudahnya.');
             }
 
             if ($existing && ! $dateChanged && $date->isBefore(now('Asia/Jakarta')->startOfDay())) {
@@ -477,7 +504,7 @@ class LeaveRequestController extends Controller
                 : collect();
 
             if ($sessions->isEmpty()) {
-                $validator->errors()->add('jam_mulai', 'Interval izin sementara harus mencakup jam masuk minimal satu sesi aktif yang ditugaskan.');
+                $validator->errors()->add('jam_mulai', 'Jam izinnya tidak kena jam masuk sesi Anda di hari itu. Coba cek lagi jamnya.');
             }
 
             if ($sessions->contains(function ($session) use ($date, $end): bool {
@@ -485,7 +512,7 @@ class LeaveRequestController extends Controller
 
                 return $end->copy()->addMinutes(30)->gte($sessionEnd);
             })) {
-                $validator->errors()->add('jam_selesai', 'Izin sementara beserta grace mencapai akhir sesi. Ajukan izin sehari penuh.');
+                $validator->errors()->add('jam_selesai', 'Izinnya hampir sampai jam pulang. Ajukan izin sehari penuh saja.');
             }
 
             $overlap = LeaveRequest::query()
@@ -499,7 +526,7 @@ class LeaveRequestController extends Controller
                 ->exists();
 
             if ($overlap) {
-                $validator->errors()->add('jam_mulai', 'Interval izin sementara tumpang tindih dengan pengajuan pending atau disetujui pada tanggal sama.');
+                $validator->errors()->add('jam_mulai', 'Anda sudah punya izin sementara lain di jam ini.');
             }
         });
 
@@ -539,16 +566,18 @@ class LeaveRequestController extends Controller
 
     private function leaveTypeLabel(LeaveRequest $leave): string
     {
-        return $leave->is_sementara
-            ? 'Izin Sementara'
-            : ucfirst(str_replace('_', ' ', $leave->jenis_pengajuan));
+        return match (true) {
+            (bool) $leave->is_sementara => 'izin sementara',
+            $leave->jenis_pengajuan === 'sakit' => 'izin sakit',
+            default => str_replace('_', ' ', $leave->jenis_pengajuan),
+        };
     }
 
     private function notifyPendingInfals(LeaveRequest $leave): void
     {
         foreach ($leave->infalTeachers as $teacher) {
             if ($teacher->pivot->status_infal === 'pending' && $teacher->user_id) {
-                AppNotificationService::send($teacher->user_id, 'Permintaan menjadi guru pengganti', 'Anda dipilih sebagai guru pengganti untuk '.($leave->teacher->nama_lengkap ?? 'guru').'.', 'infal', route('leave.index'));
+                AppNotificationService::send($teacher->user_id, 'Anda diminta menggantikan', ($leave->teacher->nama_lengkap ?? 'Seorang guru').' meminta Anda menggantikan, '.$leave->tanggalLabel().'. Buka untuk menjawab.', 'infal', route('leave.index'));
             }
         }
     }
@@ -566,7 +595,7 @@ class LeaveRequestController extends Controller
             'jpeg', 'jpg' => 'jpg',
             'png' => 'png',
             'pdf' => 'pdf',
-            default => abort(422, 'Format lampiran tidak didukung.'),
+            default => abort(422, 'Lampiran harus JPG, PNG, atau PDF.'),
         };
         $fileName = time().'_'.uniqid('', true).'.'.$extension;
         Storage::disk('local')->putFileAs('leave_attachments', $file, $fileName);
@@ -637,6 +666,15 @@ class LeaveRequestController extends Controller
             }
             if ($pivot->status_infal !== 'pending') {
                 return 'processed';
+            }
+            if ($status === 'disetujui' && LeaveRequest::query()
+                ->where('teacher_id', $teacher->id)
+                ->where('status_pengajuan', 'disetujui')
+                ->where('is_sementara', false)
+                ->where('tanggal_mulai', '<=', $lockedLeave->tanggal_selesai->toDateString())
+                ->where('tanggal_selesai', '>=', $lockedLeave->tanggal_mulai->toDateString())
+                ->exists()) {
+                return 'on_leave';
             }
 
             DB::table('leave_request_infal')

@@ -2,26 +2,29 @@
 
 namespace Database\Seeders;
 
+use App\Models\AttendanceSession;
 use App\Models\SchoolLocation;
 use App\Models\Teacher;
 use App\Models\User;
 use App\Models\WorkSchedule;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
+use RuntimeException;
 
+/** Data contoh untuk komputer sendiri. Semua akunnya memakai kata sandi "password". */
 class DatabaseSeeder extends Seeder
 {
     public function run(): void
     {
-        $admin = $this->createUserWithRole('ADM001', 'super_admin');
+        if (app()->isProduction()) {
+            throw new RuntimeException('Data contoh tidak boleh diisi di server. Buat akun pertama dengan php artisan admin:create-super.');
+        }
+
+        $this->call(AttendanceSessionSeeder::class);
+
+        $this->createUserWithRole('ADM001', 'super_admin');
         $kepalaSekolah = $this->createUserWithRole('KS001', 'kepala_sekolah');
         $guru = $this->createUserWithRole('GURU001', 'guru');
-
-        Teacher::create([
-            'user_id' => $admin->id,
-            'nama_lengkap' => 'Admin BK',
-            'jabatan' => 'Admin/BK',
-        ]);
 
         Teacher::create([
             'user_id' => $kepalaSekolah->id,
@@ -34,18 +37,21 @@ class DatabaseSeeder extends Seeder
             'nama_lengkap' => 'Budi Santoso',
             'jenis_kelamin' => 'L',
             'no_hp' => '08123456789',
-            'email' => 'guru@example.com',
             'jabatan' => 'Guru Mapel',
             'mata_pelajaran' => 'Matematika',
         ]);
 
+        $session = AttendanceSession::where('nama_sesi', 'Sesi Pagi')->firstOrFail();
+        $teacher->attendanceSessions()->attach($session);
+
         foreach (['senin', 'selasa', 'rabu', 'kamis', 'jumat'] as $hari) {
             WorkSchedule::create([
                 'teacher_id' => $teacher->id,
+                'attendance_session_id' => $session->id,
                 'hari' => $hari,
-                'jam_masuk' => '07:00:00',
-                'jam_pulang' => '15:00:00',
-                'toleransi_terlambat' => 15,
+                'jam_masuk' => $session->jam_masuk,
+                'jam_pulang' => $session->jam_pulang,
+                'toleransi_terlambat' => $session->toleransi_terlambat,
             ]);
         }
 
@@ -54,10 +60,6 @@ class DatabaseSeeder extends Seeder
             'latitude' => -6.20000000,
             'longitude' => 106.81666600,
             'radius_meter' => 150,
-        ]);
-
-        $this->call([
-            AttendanceSessionSeeder::class,
         ]);
     }
 

@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
     <meta charset="UTF-8">
-    <title>Preview Laporan Absensi</title>
+    <title>Rekap Absensi Guru</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     @include('partials.pwa-head')
     <style>
@@ -20,15 +20,17 @@
 </head>
 <body>
     <header class="preview-header">
-        <div class="preview-title">Preview Laporan Absensi</div>
+        <div class="preview-title">Rekap Absensi Guru</div>
         <div class="preview-actions">
             <a href="{{ $downloadUrl }}" class="preview-button">Unduh PDF</a>
             <button id="close-preview" type="button" class="preview-button secondary">Tutup</button>
         </div>
     </header>
     <main class="preview-content">
-        <iframe src="{{ $streamUrl }}" title="Preview laporan absensi"></iframe>
+        <iframe src="{{ $streamUrl }}" title="Rekap absensi guru"></iframe>
     </main>
-    @vite('resources/js/report-preview.js')
+    <script nonce='{{ request()->attributes->get('csp_nonce') }}'>
+        document.getElementById('close-preview').addEventListener('click', () => window.close());
+    </script>
 </body>
 </html>

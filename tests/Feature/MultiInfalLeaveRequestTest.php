@@ -70,6 +70,12 @@ class MultiInfalLeaveRequestTest extends TestCase
             $rejected->id => ['status_infal' => 'ditolak', 'catatan_infal' => 'Bentrok jadwal'],
         ]);
 
+        // Yang sudah bersedia terkunci, yang lain harus tetap bisa dicentang.
+        $html = $this->actingAs($requesterUser)->get(route('leave.edit', $leave))->assertOk()->getContent();
+        $this->assertMatchesRegularExpression('/value="'.$approved->id.'"\s+checked\s+disabled/', $html);
+        $this->assertDoesNotMatchRegularExpression('/value="'.$replacement->id.'"[^>]*(checked|disabled)/', $html);
+        $this->assertMatchesRegularExpression('/<fieldset data-full-day\s*>\s*<legend>Guru pengganti/', $html);
+
         $this->actingAs($requesterUser)->put(route('leave.update', $leave), [
             'infal_teacher_ids' => [$replacement->id],
         ])->assertRedirect(route('leave.index'));

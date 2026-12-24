@@ -24,7 +24,7 @@ class NotificationController extends Controller
             ->whereNull('read_at')
             ->update(['read_at' => now()]);
 
-        return back()->with('success', 'Semua notifikasi sudah ditandai dibaca.');
+        return back()->with('success', 'Semua notifikasi sudah dibaca.');
     }
 
     private function safeRedirectUrl(?string $url): string

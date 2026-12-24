@@ -32,9 +32,9 @@ class PasswordPolicy
     public static function messages(string $field = 'password'): array
     {
         return [
-            $field.'.required' => 'Password wajib diisi.',
-            $field.'.confirmed' => 'Konfirmasi password tidak sesuai.',
-            $field.'.min' => 'Password minimal 8 karakter.',
+            $field.'.required' => 'Kata sandi belum diisi.',
+            $field.'.confirmed' => 'Kedua kata sandi tidak sama.',
+            $field.'.min' => 'Kata sandi minimal 8 karakter.',
         ];
     }
 }

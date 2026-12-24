@@ -35,7 +35,9 @@ class Settings(BaseSettings):
     min_landmark_inlier_ratio: float = 0.98
     min_landmark_edge_support: float = 0.20
     max_request_bytes: int = 6_000_000
-    rate_limit_requests: int = 30
+    # Shared by the whole school: every request arrives from the Laravel server's IP.
+    # Per-user limits are enforced by Laravel.
+    rate_limit_requests: int = 240
     rate_limit_window_seconds: int = 60
     enable_docs: bool = False
     liveness_method: str = "active_head_pose_v1"

@@ -212,7 +212,7 @@ def test_liveness_rejects_different_identity_during_a_turn() -> None:
         engine._validate_liveness(frames, observations)
 
     assert error.value.code == "liveness_identity_changed"
-    assert "gerakan liveness" in error.value.message
+    assert "selama menoleh" in error.value.message
 
 
 def test_liveness_rejects_reused_frames() -> None:
@@ -220,7 +220,7 @@ def test_liveness_rejects_reused_frames() -> None:
     frames = [(step, "image") for step in ["center", "turn_left", "turn_right", "center"]]
     repeated = observation(0.0, 0)
 
-    with pytest.raises(FaceEngineError, match="Frame liveness terdeteksi berulang") as error:
+    with pytest.raises(FaceEngineError, match="Gerakannya belum terbaca") as error:
         engine._validate_liveness(frames, [repeated, repeated, observation(25.0, 32), observation(0.0, 48)])
 
     assert error.value.code == "liveness_frame_reused"
