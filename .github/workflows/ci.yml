@@ -61,9 +61,12 @@ jobs:
       - run: composer validate --no-check-publish
       - run: composer install --prefer-dist --no-interaction --no-progress
       - run: php artisan key:generate
-      - run: php artisan test
+      - name: Migrate and test
         env:
           DB_PORT: ${{ job.services.mysql.ports['3306'] }}
+        run: |
+          php artisan migrate --no-interaction
+          php artisan test
 
   face:
     name: Face service tests
